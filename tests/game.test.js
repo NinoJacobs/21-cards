@@ -12,7 +12,7 @@ test('two 54-card packs include four distinct Jokers and two of every normal car
  const normal=deck.filter(c=>c.rank!=='JOKER'),faces=new Map();for(const c of normal)faces.set(c.suit+c.rank,(faces.get(c.suit+c.rank)||0)+1);
  assert.equal(faces.size,52);assert([...faces.values()].every(n=>n===2));
 });
-for(const count of [3,4])test(`${count} players: exact deal and card conservation`,()=>{
+for(const count of [2,3,4])test(`${count} players: exact deal and card conservation`,()=>{
  for(let i=0;i<20;i++){const t=deal(Array.from({length:count},(_,j)=>`Player ${j+1}`));assert.equal(t.reserve.length,108-count*21);for(const p of t.players){assert.equal(p.hand.length,5);assert.equal(p.pile.length,16);assert.equal(p.discards.length,4);}assert.equal(new Set(allCards(t).map(c=>c.id)).size,108);}
 });
 test('each of four middle slots enforces Ace through Queen without suit restrictions',()=>{
@@ -45,7 +45,7 @@ test('side and discard sources expose only their top and cannot discard to end t
  t.players[0].discards[2]=[card('5','hidden-discard'),card('2','visible-discard')];assert.throws(()=>placeOnTable(t,0,'hidden-discard',0,{type:'discard',pileIndex:2}));
  placeOnTable(t,0,'visible-discard',0,{type:'discard',pileIndex:2});assert.equal(t.players[0].discards[2].at(-1).id,'hidden-discard');assert.throws(()=>discardCard(t,0,'buried',0));assert.equal(t.turn,0);
 });
-for(const count of [3,4])test(`discard passes clockwise, refills next player to five, wraps ${count} seats`,()=>{
+for(const count of [2,3,4])test(`discard passes clockwise, refills next player to five, wraps ${count} seats`,()=>{
  const t=deal(Array.from({length:count},(_,i)=>`Player ${i+1}`));const startReserve=t.reserve.length;
  for(let i=0;i<count;i++){discardCard(t,i,t.players[i].hand[0].id,i%4);assert.equal(t.turn,(i+1)%count);assert.equal(t.players[t.turn].hand.length,5);}
  assert.equal(t.turnNumber,count+1);assert.equal(t.reserve.length,startReserve-1);assert.equal(allCards(t).length,108);assert.equal(new Set(allCards(t).map(c=>c.id)).size,108);
@@ -67,7 +67,7 @@ test('shuffle and sort preserve physical cards and input order; Jokers sort last
  const hand=[card('JOKER'),card('Q'),card('A')],copy=[...hand];assert.equal(sortHand(hand).at(-1).rank,'JOKER');assert.deepEqual(hand,copy);
 });
 test('long mixed-source games conserve all 108 physical cards through plays, draws and recycling',()=>{
- for(const count of [3,4]){
+ for(const count of [2,3,4]){
   const t=deal(Array.from({length:count},(_,i)=>`Player ${i+1}`));
   for(let move=0;move<750;move++){
    const p=t.players[t.turn],candidates=[...p.hand.map(c=>({card:c,source:{type:'hand'}})),...(p.pile.length?[{card:p.pile.at(-1),source:{type:'side'}}]:[]),...p.discards.flatMap((pile,i)=>pile.length?[{card:pile.at(-1),source:{type:'discard',pileIndex:i}}]:[])];

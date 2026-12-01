@@ -1,0 +1,16 @@
+// Only this projection may cross the API / realtime boundary.
+export function viewFor(room, seat) {
+  const game=room.game;
+  return {
+    code:room.code,seat,status:room.status,revision:room.revision,round:room.round,
+    expiresAt:new Date(room.expires_at).toISOString(),rematch:room.rematch,
+    turn:game.turn,turnNumber:game.turnNumber,completed:game.completed,lastDraw:game.lastDraw,
+    reserveCount:game.reserve.length,tablePiles:game.tablePiles,message:room.message,
+    players:game.players.map((player,index)=>({
+      name:player.name,hand:index===seat?player.hand:[],handCount:player.hand.length,
+      pile:player.pile.length?[player.pile.at(-1)]:[],pileCount:player.pile.length,
+      discards:player.discards.map(pile=>pile.length?[pile.at(-1)]:[]),
+      discardCounts:player.discards.map(pile=>pile.length),
+    })),
+  };
+}

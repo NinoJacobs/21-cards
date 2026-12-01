@@ -1,46 +1,33 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#132f2a">
-  <meta name="description" content="21 Cards: two decks, a few friends, and a fresh deal. A local card-table prototype for three or four players.">
-  <title>21 Cards — Take a seat.</title>
-  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=4">
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+ <meta name="theme-color" content="#132f2a"><meta name="description" content="Play 21 Cards online with a friend. Two players, private hands, and a shared card table.">
+ <title>21 Cards — Two seats. Your move.</title><link rel="icon" href="./favicon.svg" type="image/svg+xml">
+ <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <div class="app-shell">
-    <header class="site-header">
-      <a href="./" class="brand" aria-label="21 Cards home"><span class="brand-icon">21<span>♠</span></span><span>TWENTY<br>ONE CARDS</span></a>
-      <div class="header-right"><span class="local-badge"><span></span> LOCAL TABLE</span><button id="help-open" class="icon-button" aria-label="About this table">?</button></div>
-    </header>
-    <main>
-      <section class="intro">
-        <div><p class="eyebrow">TWO DECKS. GOOD COMPANY.</p><h1>Take a seat.<br><em>Make it twenty-one.</em></h1><p class="intro-copy">Your own pile. Five in hand. A fresh start.</p></div>
-        <button id="new-deal" class="deal-button"><span class="shuffle-icon" aria-hidden="true">⇄</span><span>Shuffle &amp; deal</span><span aria-hidden="true">↗</span></button>
-      </section>
-      <section class="table-wrap" aria-label="Card table">
-        <div class="table-topline"><span class="table-label"><span class="live-dot"></span> THE TABLE IS SET</span><span class="deal-number" id="deal-number">DEAL 01</span></div>
-        <div class="table-summary"><div><span class="summary-big">2</span><span>STANDARD<br>DECKS</span></div><i></i><div><span class="summary-big" id="player-total">3</span><span>SEATS AT<br>THE TABLE</span></div><i></i><div><span class="summary-big" id="reserve-total">45</span><span>CARDS IN<br>DRAW DECK</span></div><button class="table-settings" id="settings-open" aria-label="Change players and names"><span aria-hidden="true">⚙</span> Table settings</button></div>
-        <section class="shared-table" aria-labelledby="shared-heading">
-          <div class="shared-heading"><div><h2 id="shared-heading">Around the table</h2><p>A seat on each side. Four shared slots in the middle.</p></div><span>4 DISCARD PILES EACH</span></div>
-          <div id="turn-banner" class="turn-banner" role="status" aria-live="polite"></div>
-          <div id="shared-players" class="square-table" aria-label="Players seated around the table"></div>
-        </section>
-        <div class="hand-view-heading"><span class="eyebrow">CHOOSE A HAND TO VIEW</span><span>Local table · switch seats below</span></div>
-        <div class="seats" id="seats" role="tablist" aria-label="Choose a player"></div>
-        <section class="player-table" id="player-table" role="tabpanel" aria-label="Selected player's cards"></section>
-        <div class="table-bottom"><p><span aria-hidden="true">♣</span> Two packs · 4 Jokers · 108 cards in play.</p><span class="setup-tag">THE SHARED TABLE</span></div>
-      </section>
-      <div class="below-table"><p><span aria-hidden="true">↔</span> Ace → Queen. Kings & Jokers are wild. Discard to pass clockwise.</p><p>Made for a proper game night.</p></div>
-      <section class="deal-breakdown" aria-label="How the deal works"><span class="eyebrow">A LITTLE TABLE MATH</span><div><strong>16</strong><p>in your personal pile<br><span>15 hidden · 1 face up</span></p><span class="plus">+</span><strong>5</strong><p>in your hand<br><span>All face up</span></p><span class="equals">=</span><strong class="gold">21</strong><p>cards per player<br><span>A good place to start</span></p></div></section>
-    </main>
-    <footer><span>21 CARDS</span><p>Just the cards. Just your browser.</p><button id="help-footer">How this table works ↗</button></footer>
-  </div>
-  <dialog id="settings-dialog" aria-labelledby="settings-title"><form id="settings-form"><div class="dialog-heading"><span class="eyebrow">PULL UP A CHAIR</span><button type="button" class="close-dialog icon-button" aria-label="Close table settings">×</button></div><h2 id="settings-title">Your table, your people.</h2><p>Set your seats. Applying changes deals a fresh set of cards.</p><fieldset class="count-options"><legend>Players</legend><label><input type="radio" name="count" value="3" checked><span>3 players</span></label><label><input type="radio" name="count" value="4"><span>4 players</span></label></fieldset><div id="name-fields"></div><button class="deal-button" type="submit"><span>Save &amp; deal</span><span aria-hidden="true">↗</span></button></form></dialog>
-  <dialog id="help-dialog" aria-labelledby="help-title"><div class="dialog-heading"><span class="eyebrow">THE OPENING DEAL</span><button class="close-dialog icon-button" aria-label="Close instructions">×</button></div><h2 id="help-title">Meet your twenty-one.</h2><p>This is the table setup for your game, running locally in one browser.</p><ol><li><strong>Two decks, four Jokers.</strong> Each deck has 52 standard cards plus two Jokers: 108 cards in total. Every player starts with a 16-card side deck and five hand cards.</li><li><strong>Build Ace to Queen.</strong> Each of the four middle slots starts at Ace, then 2–10, Jack and Queen, in order. Suits do not matter.</li><li><strong>Kings and Jokers are wild.</strong> They can stand for Ace through Jack. You must use a real Queen to close a pack.</li><li><strong>Recycle completed packs.</strong> When a Queen closes a slot, all 12 cards are shuffled into the remaining draw deck. The slot opens again at Ace.</li><li><strong>Play as many as you can.</strong> On your turn, play hand cards, your face-up side-deck card, or the top card of your own discard piles. Only visible top cards may be taken from piles.</li><li><strong>Five to start.</strong> At the start of your turn, draw enough cards to have five in hand. If you play your entire hand, draw up to five more and keep playing. The hand otherwise shrinks during the turn.</li><li><strong>Discard to end your turn.</strong> Put one hand card on one of your four discard piles, then play passes clockwise. If you cannot play, discard. If the draw deck runs out, draw only what is available. With both your hand and the draw deck empty, an end-turn button prevents a stuck table.</li></ol><p class="help-note">This table runs locally in one browser. Scoring and a win condition have not been added. Other devices do not share this table; there’s no online multiplayer or backend.</p></dialog>
-  <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
-  <script type="module" src="./app.js?v=4"></script>
+ <div class="app-shell">
+  <header class="site-header"><a href="./" class="brand" aria-label="21 Cards home"><span class="brand-icon">21<span>♠</span></span><span>TWENTY<br>ONE CARDS</span></a><div class="header-right"><span id="connection" class="local-badge"><span></span> ONLINE TABLE</span><button id="help-open" class="icon-button" aria-label="Game rules">?</button></div></header>
+  <main>
+   <section id="lobby" class="online-lobby">
+    <div class="lobby-intro"><p class="eyebrow">TWO DECKS. TWO SEATS. GOOD COMPANY.</p><h1>A little strategy.<br><em>A proper rivalry.</em></h1><p>Your hand is yours. The table is shared.<br>Send a friend an invite and make your move.</p><div class="lobby-cards" aria-hidden="true"><span>A<small>♠</small></span><span>✦<small>WILD</small></span><span>Q<small>♥</small></span></div></div>
+    <form id="lobby-form" class="online-form"><span class="eyebrow">PULL UP A CHAIR</span><label for="player-name">Your name</label><input id="player-name" maxlength="24" autocomplete="nickname" placeholder="What should we call you?" required><button type="button" id="create-room" class="deal-button">Create a room <span>↗</span></button><div class="lobby-divider">or join your friend</div><label for="room-code">Room code</label><input id="room-code" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABC234"><button type="submit" id="join-room" class="join-room-button">Join room ↗</button><p id="lobby-error" class="lobby-error" role="alert"></p><p class="lobby-note">2 players · Private hands · No password needed</p></form>
+   </section>
+   <section id="game-view" hidden>
+    <div class="room-toolbar"><div><span class="eyebrow">ROOM <strong id="room-label"></strong></span><button id="copy-invite">Copy invite ↗</button></div><div><span id="round-label"></span><button id="new-deal">New deal</button><button id="leave-room">Leave</button></div></div>
+    <section class="table-wrap" aria-label="Two-player card table">
+     <div class="table-topline"><span class="table-label"><span class="live-dot"></span> SHARED TABLE · PRIVATE HANDS</span><span class="deal-number">DRAW DECK <b id="reserve-total">66</b></span></div>
+     <section class="shared-table" aria-label="Players at opposite ends of the table"><div id="turn-banner" class="turn-banner" role="status" aria-live="polite"></div><div id="shared-players" class="square-table two-player"></div></section>
+     <section class="player-table" id="player-table" aria-label="Your private hand"></section>
+     <p id="room-notice" class="room-notice" role="status"></p>
+    </section>
+   </section>
+  </main>
+  <footer><span>21 CARDS</span><p>Two decks. One friendly rivalry.</p><button id="help-footer">How to play ↗</button></footer>
+ </div>
+ <dialog id="help-dialog" aria-labelledby="help-title"><div class="dialog-heading"><span class="eyebrow">THE RULES</span><button class="close-dialog icon-button" aria-label="Close rules">×</button></div><h2 id="help-title">Meet your twenty-one.</h2><ol><li><strong>Two players.</strong> Create a room and send the invite to a friend. Each player has a private hand on their own phone. Refreshing the same browser restores your seat.</li><li><strong>Two decks, four Jokers.</strong> 108 cards total. Each player starts with a 16-card side deck and five hand cards. The remaining 66 cards form the draw deck.</li><li><strong>Ace to Queen.</strong> Build each of the four middle piles in order: Ace, 2–10, Jack, Queen. Suits do not matter. Kings and Jokers stand for Ace through Jack, but only a real Queen closes a pile.</li><li><strong>Recycle.</strong> A completed pack’s 12 cards are shuffled into the draw deck. Its slot resets to Ace.</li><li><strong>Play as many cards as you want.</strong> Use hand cards, your side-deck top or your own discard-pile tops. Covered cards and the other player’s hand stay hidden.</li><li><strong>Draw and discard.</strong> Draw back to five at turn start. An empty hand refills during your turn. Discard one hand card onto one of your four piles to end your turn. If you cannot play, discard.</li><li><strong>New deal.</strong> Both players must agree to reset the table. The starting player alternates. Rooms expire after 24 hours.</li></ol><p class="help-note">If the draw deck runs out, draw only what is available. With no hand or draw cards, use the end-turn button. Scoring and win conditions are not yet defined.</p></dialog>
+ <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+ <script type="module" src="./app.js"></script>
 </body>
 </html>

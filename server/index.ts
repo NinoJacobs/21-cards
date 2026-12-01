@@ -1,0 +1,68 @@
+import {Hono} from 'hono';
+import {cors} from 'hono/cors';
+import {bodyLimit} from 'hono/body-limit';
+import {randomInt,randomUUID} from 'node:crypto';
+import {attachDatabasePool} from '@neon/functions';
+import {createRealtime,rawSql} from '@neon/realtime/server';
+import {authFor,pool,origins} from './auth.js';
+import {deal,discardCard,placeOnTable,passEmptyHand} from '../game.js';
+import {viewFor} from './views.js';
+attachDatabasePool(pool);
+const live=createRealtime({secret:process.env.LIVE_SECRET||process.env.NEON_REALTIME_SECRET!,db:'neondb'});
+class ApiError extends Error{constructor(public status:number,message:string){super(message);}}
+const app=new Hono<{Variables:{uid:string}}>();
+app.use('*',async(c,next)=>{const origin=c.req.header('Origin');if(origin&&!origins.includes(origin))return c.json({error:'Origin not allowed.'},403);c.header('Cache-Control','no-store');await next();});
+app.use('*',cors({origin:origins,allowHeaders:['Content-Type','Authorization'],allowMethods:['GET','POST','OPTIONS'],maxAge:3600}));
+app.use('*',bodyLimit({maxSize:4096,onError:c=>c.json({error:'Request too large.'},413)}));
+app.onError((error,c)=>{if(error instanceof ApiError)return c.json({error:error.message},error.status as any);console.error('Cards API failure',error.name);return c.json({error:'The game server is temporarily unavailable. Please try again.'},503);});
+app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:2}));
+async function body(c:any){try{const data=await c.req.json();if(!data||typeof data!=='object'||Array.isArray(data))throw Error();return data;}catch{throw new ApiError(400,'Send a valid JSON object.');}}
+function nameOf(value:unknown){if(typeof value!=='string'||!value.trim()||value.trim().length>24)throw new ApiError(400,'Enter a name with 1–24 characters.');return value.trim();}
+function codeOf(value:string){if(!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(value))throw new ApiError(400,'Enter the six-character room code.');return value;}
+async function limit(principal:string,bucket:string,max:number){const result=await pool.query(`INSERT INTO cards_limits(principal,bucket,count,expires_at) VALUES($1,$2,1,now()+interval '2 hours') ON CONFLICT(principal,bucket) DO UPDATE SET count=cards_limits.count+1 RETURNING count`,[principal,bucket]);if(result.rows[0].count>max)throw new ApiError(429,'Too many requests. Please wait a minute and try again.');}
+app.post('/session',async c=>{await body(c);await limit('signup',String(Math.floor(Date.now()/3600000)),500);const response=await authFor(new URL(c.req.url).origin).api.signInAnonymous({asResponse:true,headers:new Headers({'Content-Type':'application/json'})});if(!response.ok)throw new ApiError(503,'Could not start your guest session. Please try again.');const data=await response.json();return c.json({token:response.headers.get('set-auth-token')||data.token,userId:data.user.id});});
+app.use('/rooms*',async(c,next)=>{const session=await authFor(new URL(c.req.url).origin).api.getSession({headers:c.req.raw.headers});if(!session)throw new ApiError(401,'Your session expired. Reopen the game to start a new session.');c.set('uid',session.user.id);await limit(session.user.id,String(Math.floor(Date.now()/60000)),180);await next();});
+async function writeViews(db:any,room:any){
+ for(const [seat,uid] of [room.host_id,room.guest_id].entries())if(uid)await db.query('INSERT INTO cards_views(room_id,user_id,room_code,state) VALUES($1,$2,$3,$4) ON CONFLICT(room_id,user_id) DO UPDATE SET state=EXCLUDED.state',[room.id,uid,room.code,viewFor(room,seat)]);
+}
+app.post('/rooms',async c=>{const name=nameOf((await body(c)).name),uid=c.get('uid'),db=await pool.connect();try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[uid]);await db.query('DELETE FROM cards_rooms WHERE expires_at<now()');await db.query('DELETE FROM cards_limits WHERE expires_at<now()');const count=await db.query('SELECT count(*) FROM cards_rooms WHERE host_id=$1',[uid]);if(Number(count.rows[0].count)>=5)throw new ApiError(429,'You have five active rooms. Reuse one or try again tomorrow.');let code='';const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';for(let i=0;i<6;i++)code+=alphabet[randomInt(alphabet.length)];const game=deal([name,'Waiting for a friend']);const result=await db.query('INSERT INTO cards_rooms(id,code,host_id,game,message) VALUES($1,$2,$3,$4,$5) RETURNING *',[randomUUID(),code,uid,game,'Copy the invite and send it to your friend.']);const room=result.rows[0];await writeViews(db,room);await db.query('COMMIT');return c.json({view:viewFor(room,0)},201);}catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}});
+async function roomAction(c:any,action:string){
+ const code=codeOf(c.req.param('code')),uid=c.get('uid'),input=action==='get'?{}:await body(c),db=await pool.connect();
+ try{await db.query('BEGIN');const result=await db.query('SELECT * FROM cards_rooms WHERE code=$1 AND expires_at>now() FOR UPDATE',[code]);if(!result.rows.length)throw new ApiError(404,'Room not found or expired. Check the code or create a new room.');const room=result.rows[0];let seat=room.host_id===uid?0:room.guest_id===uid?1:-1;let changed=false,replayed=false;
+ if(action==='join'&&seat<0){const name=nameOf(input.name);if(room.guest_id)throw new ApiError(409,'Both seats are taken. Ask your friend to create a new room.');seat=1;room.guest_id=uid;room.game.players[1].name=name;room.status='playing';room.message=`${name} joined. ${room.game.players[room.game.turn].name} starts.`;changed=true;}
+ if(seat<0)throw new ApiError(403,'This room belongs to its two players. Join it first.');
+ if(action==='action'){
+  if(typeof input.actionId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.actionId))throw new ApiError(400,'Provide a valid action ID.');
+  const receipt=await db.query('SELECT 1 FROM cards_actions WHERE room_id=$1 AND user_id=$2 AND action_id=$3',[room.id,uid,input.actionId]);
+  if(receipt.rows.length)replayed=true;
+  else{
+   if(input.revision!==room.revision)throw new ApiError(409,'The table changed. Your view has been refreshed; choose your move again.');
+   if(room.status!=='playing')throw new ApiError(409,'Wait for your friend to join before playing.');
+   const game=room.game,player=game.players[seat];
+   if(input.action==='rematch'){
+    room.rematch[seat]=true;room.message=`${player.name} requested a new deal.`;
+    if(room.rematch.every(Boolean)){room.starts=room.starts===0?1:0;room.round++;room.game=deal(game.players.map((p:any)=>p.name));room.game.turn=room.starts;room.rematch=[false,false];room.message=`New deal. ${room.game.players[room.starts].name} starts.`;}
+   }else{
+    if(game.turn!==seat)throw new ApiError(403,'It is the other player’s turn.');
+    try{
+     if(input.action==='play'){
+      if(!input.source||!['hand','side','discard'].includes(input.source.type))throw new ApiError(400,'Choose a valid card source.');
+      const played=placeOnTable(game,seat,input.cardId,input.slotIndex,input.source);room.message=played.completed?'Queen closes the pack! All 12 cards were shuffled into the draw deck.':`${player.name} played ${played.card.rank==='JOKER'?'a Joker':played.card.rank}${['K','JOKER'].includes(played.card.rank)?` as ${played.rank}`:''}. Keep playing or discard to end your turn.`;if(played.drawn)room.message+=` Empty hand refilled with ${played.drawn} cards.`;
+     }else if(input.action==='discard'){
+      discardCard(game,seat,input.cardId,input.slotIndex);room.message=`${player.name} discarded. ${game.players[game.turn].name}’s turn${game.lastDraw?` · drew ${game.lastDraw} to refill`:''}.`;
+     }else if(input.action==='pass'){passEmptyHand(game,seat);room.message=`No hand or draw cards available. ${game.players[game.turn].name}’s turn.`;}
+     else throw new ApiError(400,'Choose a valid game action.');
+    }catch(error){if(error instanceof ApiError)throw error;throw new ApiError(400,(error as Error).message);}
+   }
+   await db.query('INSERT INTO cards_actions(room_id,user_id,action_id) VALUES($1,$2,$3)',[room.id,uid,input.actionId]);changed=true;
+  }
+ }
+ if(changed){room.revision++;await db.query('UPDATE cards_rooms SET guest_id=$1,game=$2,revision=$3,status=$4,round=$5,starts=$6,rematch=$7,message=$8 WHERE id=$9',[room.guest_id,room.game,room.revision,room.status,room.round,room.starts,JSON.stringify(room.rematch),room.message,room.id]);await writeViews(db,room);}
+ let query;if(action==='live')query=await live.seal({query:rawSql('SELECT room_id, user_id, state FROM cards_views WHERE user_id=$1 AND room_code=$2',[uid,code])});
+ const tx=await db.query('SELECT pg_current_xact_id()::text AS txid');await db.query('COMMIT');return c.json(action==='live'?{query,url:process.env.LIVE_URL||process.env.NEON_REALTIME_URL}:{view:viewFor(room,seat),txid:tx.rows[0].txid,replayed});
+ }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
+}
+app.get('/rooms/:code',c=>roomAction(c,'get'));
+for(const action of ['join','action','live'])app.post(`/rooms/:code/${action}`,c=>roomAction(c,action));
+app.notFound(c=>c.json({error:'Route not found.'},404));
+export default app;

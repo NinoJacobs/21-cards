@@ -26,7 +26,7 @@ export function shuffle(cards, pick = randomBelow) {
 }
 
 export function deal(names, pick) {
-  if (![3, 4].includes(names.length)) throw new Error('Choose three or four players.');
+  if (![2, 3, 4].includes(names.length)) throw new Error('Choose two, three or four players.');
   const deck = shuffle(createDeck(), pick);
   const players = names.map((name, index) => ({
     id: index, name: String(name).trim().slice(0, 24) || `Player ${index + 1}`,
