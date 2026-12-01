@@ -7,6 +7,7 @@ import {createRealtime,rawSql} from '@neon/realtime/server';
 import {authFor,pool,origins} from './auth.js';
 import {deal,discardCard,placeOnTable,passEmptyHand,drawCard} from '../game.js';
 import {viewFor} from './views.js';
+import {AdmissionError,requestSeat,decideSeat,admissionFor} from './admission.js';
 attachDatabasePool(pool);
 const live=createRealtime({secret:process.env.LIVE_SECRET||process.env.NEON_REALTIME_SECRET!,db:'neondb'});
 class ApiError extends Error{constructor(public status:number,message:string){super(message);}}
@@ -14,8 +15,8 @@ const app=new Hono<{Variables:{uid:string}}>();
 app.use('*',async(c,next)=>{const origin=c.req.header('Origin');if(origin&&!origins.includes(origin))return c.json({error:'Origin not allowed.'},403);c.header('Cache-Control','no-store');await next();});
 app.use('*',cors({origin:origins,allowHeaders:['Content-Type','Authorization'],allowMethods:['GET','POST','OPTIONS'],maxAge:3600}));
 app.use('*',bodyLimit({maxSize:4096,onError:c=>c.json({error:'Request too large.'},413)}));
-app.onError((error,c)=>{if(error instanceof ApiError)return c.json({error:error.message},error.status as any);console.error('Cards API failure',error.name);return c.json({error:'The game server is temporarily unavailable. Please try again.'},503);});
-app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4],protocol:2}));
+app.onError((error,c)=>{if(error instanceof ApiError||error instanceof AdmissionError)return c.json({error:error.message},error.status as any);console.error('Cards API failure',error.name);return c.json({error:'The game server is temporarily unavailable. Please try again.'},503);});
+app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4],protocol:3}));
 async function body(c:any){try{const data=await c.req.json();if(!data||typeof data!=='object'||Array.isArray(data))throw Error();return data;}catch{throw new ApiError(400,'Send a valid JSON object.');}}
 function nameOf(value:unknown){if(typeof value!=='string'||!value.trim()||value.trim().length>24)throw new ApiError(400,'Enter a name with 1–24 characters.');return value.trim();}
 function codeOf(value:string){if(!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(value))throw new ApiError(400,'Enter the six-character room code.');return value;}
@@ -25,12 +26,19 @@ app.use('/rooms*',async(c,next)=>{const session=await authFor(new URL(c.req.url)
 async function writeViews(db:any,room:any){
  for(const [seat,uid] of room.seats.entries())if(uid)await db.query('INSERT INTO cards_views(room_id,user_id,room_code,state) VALUES($1,$2,$3,$4) ON CONFLICT(room_id,user_id) DO UPDATE SET state=EXCLUDED.state',[room.id,uid,room.code,viewFor(room,seat)]);
 }
+app.get('/rooms',async c=>{
+ const uid=c.get('uid');
+ const result=await pool.query(`SELECT code,game->'players'->0->>'name' AS host_name,status,expires_at,seats,host_id,join_requests FROM cards_rooms WHERE expires_at>now() ORDER BY (seats ? $1) DESC,(status='waiting') DESC,created_at DESC LIMIT 50`,[uid]);
+ return c.json({rooms:result.rows.map(r=>({code:r.code,hostName:r.host_name,status:r.status,expiresAt:r.expires_at,playerCount:r.seats.length,joinedCount:r.seats.filter(Boolean).length,isMember:r.seats.includes(uid),isHost:r.host_id===uid,requestStatus:r.join_requests.find((e:any)=>e.userId===uid)?.status||'none'}))});
+});
 app.post('/rooms',async c=>{const input=await body(c),name=nameOf(input.name),playerCount=input.playerCount??2;if(![2,3,4].includes(playerCount))throw new ApiError(400,'Choose 2, 3 or 4 players.');const uid=c.get('uid'),db=await pool.connect();try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[uid]);await db.query('DELETE FROM cards_rooms WHERE expires_at<now()');await db.query('DELETE FROM cards_limits WHERE expires_at<now()');const count=await db.query('SELECT count(*) FROM cards_rooms WHERE host_id=$1',[uid]);if(Number(count.rows[0].count)>=5)throw new ApiError(429,'You have five active rooms. Reuse one or try again tomorrow.');let code='';const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';for(let i=0;i<6;i++)code+=alphabet[randomInt(alphabet.length)];const game=deal(Array.from({length:playerCount},(_,i)=>i?`Open seat ${i+1}`:name)),seats=Array(playerCount).fill(null);seats[0]=uid;const result=await db.query('INSERT INTO cards_rooms(id,code,host_id,game,message,seats,rematch) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[randomUUID(),code,uid,game,'Copy the invite and send it to your friends.',JSON.stringify(seats),JSON.stringify(Array(playerCount).fill(false))]);const room=result.rows[0];await writeViews(db,room);await db.query('COMMIT');return c.json({view:viewFor(room,0)},201);}catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}});
 async function roomAction(c:any,action:string){
- const code=codeOf(c.req.param('code')),uid=c.get('uid'),input=action==='get'?{}:await body(c),db=await pool.connect();
+ const code=codeOf(c.req.param('code')),uid=c.get('uid'),input=['get','admission'].includes(action)?{}:await body(c),db=await pool.connect();
  try{await db.query('BEGIN');const result=await db.query('SELECT * FROM cards_rooms WHERE code=$1 AND expires_at>now() FOR UPDATE',[code]);if(!result.rows.length)throw new ApiError(404,'Room not found or expired. Check the code or create a new room.');const room=result.rows[0];if(!room.seats?.length)room.seats=[room.host_id,room.guest_id];if(room.seats.length===2&&!room.seats[1]&&room.guest_id)room.seats[1]=room.guest_id;let seat=room.seats.indexOf(uid);let changed=false,replayed=false;
- if(action==='join'&&seat<0){const name=nameOf(input.name);seat=room.seats.indexOf(null);if(seat<0)throw new ApiError(409,'All seats are taken. Create a new room to play.');room.seats[seat]=uid;room.guest_id=room.seats[1];room.game.players[seat].name=name;room.status=room.seats.every(Boolean)?'playing':'waiting';room.message=room.status==='playing'?`${name} joined. ${room.game.players[room.game.turn].name} starts.`:`${name} joined. Waiting for ${room.seats.filter((id:any)=>!id).length} more player(s).`;changed=true;}
- if(seat<0)throw new ApiError(403,'This room belongs to its players. Join it first.');
+ room.join_requests ||= [];
+ if(action==='join'&&seat<0){changed=requestSeat(room,uid,nameOf(input.name));}
+ if(action==='decide'){changed=decideSeat(room,uid,input.requestId,input.decision);}
+ if(seat<0&&!['join','admission'].includes(action))throw new ApiError(403,'This room belongs to its players. Request to join first.');
  if(action==='action'){
   if(typeof input.actionId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.actionId))throw new ApiError(400,'Provide a valid action ID.');
   const receipt=await db.query('SELECT 1 FROM cards_actions WHERE room_id=$1 AND user_id=$2 AND action_id=$3',[room.id,uid,input.actionId]);
@@ -59,12 +67,13 @@ async function roomAction(c:any,action:string){
    await db.query('INSERT INTO cards_actions(room_id,user_id,action_id) VALUES($1,$2,$3)',[room.id,uid,input.actionId]);changed=true;
   }
  }
- if(changed){room.revision++;await db.query('UPDATE cards_rooms SET guest_id=$1,game=$2,revision=$3,status=$4,round=$5,starts=$6,rematch=$7,message=$8,seats=$9 WHERE id=$10',[room.guest_id,room.game,room.revision,room.status,room.round,room.starts,JSON.stringify(room.rematch),room.message,JSON.stringify(room.seats),room.id]);await writeViews(db,room);}
+ if(changed){room.revision++;await db.query('UPDATE cards_rooms SET guest_id=$1,game=$2,revision=$3,status=$4,round=$5,starts=$6,rematch=$7,message=$8,seats=$9,join_requests=$10 WHERE id=$11',[room.guest_id,room.game,room.revision,room.status,room.round,room.starts,JSON.stringify(room.rematch),room.message,JSON.stringify(room.seats),JSON.stringify(room.join_requests),room.id]);await writeViews(db,room);}
  let query;if(action==='live')query=await live.seal({query:rawSql('SELECT room_id, user_id, state FROM cards_views WHERE user_id=$1 AND room_code=$2',[uid,code])});
- const tx=await db.query('SELECT pg_current_xact_id()::text AS txid');await db.query('COMMIT');return c.json(action==='live'?{query,url:process.env.LIVE_URL||process.env.NEON_REALTIME_URL}:{view:viewFor(room,seat),txid:tx.rows[0].txid,replayed});
+ const tx=await db.query('SELECT pg_current_xact_id()::text AS txid');await db.query('COMMIT');return c.json(action==='live'?{query,url:process.env.LIVE_URL||process.env.NEON_REALTIME_URL}:{...(seat<0?{admission:admissionFor(room,uid)}:{view:viewFor(room,seat)}),txid:tx.rows[0].txid,replayed});
  }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
 }
 app.get('/rooms/:code',c=>roomAction(c,'get'));
-for(const action of ['join','action','live'])app.post(`/rooms/:code/${action}`,c=>roomAction(c,action));
+app.get('/rooms/:code/admission',c=>roomAction(c,'admission'));
+for(const action of ['join','action','live','decide'])app.post(`/rooms/:code/${action}`,c=>roomAction(c,action));
 app.notFound(c=>c.json({error:'Route not found.'},404));
 export default app;

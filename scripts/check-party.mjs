@@ -7,7 +7,7 @@ for(const count of [2,3,4]){
  assert.equal(created.view.playerCount,count);assert.equal(created.view.joinedCount,1);assert.equal(created.view.reserveCount,108-count*21);
  const mutate=(token,view,data)=>call(path+'/action',token,{...data,revision:view.revision,actionId:randomUUID()});
  assert.equal((await mutate(host,created.view,{action:'discard',cardId:created.view.players[0].hand[0].id,slotIndex:0})).status,409);
- const joined=await Promise.all(tokens.slice(1,count).map((token,i)=>call(path+'/join',token,{name:`Friend ${i+1}`})));joined.forEach(j=>assert.equal(j.status,200));
+ const requests=await Promise.all(tokens.slice(1,count).map((token,i)=>call(path+'/join',token,{name:`Friend ${i+1}`})));requests.forEach(j=>assert.equal(j.admission.status,'pending'));const pendingView=(await call(path,host)).view;await Promise.all(pendingView.joinRequests.map(r=>call(path+'/decide',host,{requestId:r.id,decision:'approve'})));const joined=await Promise.all(tokens.slice(1,count).map(token=>call(path,token)));joined.forEach(j=>assert.equal(j.status,200));
  const members=[{token:host,seat:0},...joined.map((j,i)=>({token:tokens[i+1],seat:j.view.seat}))].sort((a,b)=>a.seat-b.seat);assert.equal(new Set(members.map(m=>m.seat)).size,count);
  const full=(await call(path,host)).view;assert.equal(full.status,'playing');assert.equal(full.joinedCount,count);assert.equal((await call(path+'/join',tokens[count],{name:'Extra'})).status,409);
  const buried=[];

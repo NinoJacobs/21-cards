@@ -1,12 +1,12 @@
 import {createRealtimeClient} from '@neon/realtime/client';
 import {API_URL} from './config.js';
 const KEY='21-cards-guest-v1';
-let token=localStorage.getItem(KEY)||'',client,sub,epoch=0,renewTimer,fallbackTimer;
+let token=localStorage.getItem(KEY)||'',client,sub,epoch=0,renewTimer,fallbackTimer,sessionPromise;
 export async function request(path,data,authenticate=true){
  const response=await fetch(API_URL+path,{method:data?'POST':'GET',headers:{...(data?{'Content-Type':'application/json'}:{}),...(authenticate&&token?{Authorization:`Bearer ${token}`}:{})},body:data?JSON.stringify(data):undefined,credentials:'omit',signal:AbortSignal.timeout(20000)});
  const result=await response.json();if(!response.ok){const error=new Error(result.error||'Connection failed. Please try again.');error.status=response.status;throw error;}return result;
 }
-export async function ensureSession(){if(token)return;const result=await request('/session',{},false);token=result.token;localStorage.setItem(KEY,token);}
+export async function ensureSession(){if(token)return;if(!sessionPromise)sessionPromise=(async()=>{const result=await request('/session',{},false);token=result.token;localStorage.setItem(KEY,token);})().finally(()=>sessionPromise=undefined);return sessionPromise;}
 export function hasSession(){return Boolean(token);}
 export function resetSession(){token='';localStorage.removeItem(KEY);}
 export function stopLive(){epoch++;clearInterval(renewTimer);clearInterval(fallbackTimer);sub?.unsubscribe();client?.close();sub=undefined;client=undefined;}

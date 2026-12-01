@@ -9,6 +9,7 @@ let names = [], connection = 'Connecting', pending = false;
 let active = 0, table, sorted = false, feedback = '';
 const selected = new Map();
 let inspectedPile = 0, skipMotionOnce = false;
+let lobbyEpoch=0,roomTimer,admissionTimer,admissionCode="",decisionBusy=false;
 const motion=createCardMotion({face,seat:()=>active,onBusy:()=>{if(table)renderAll();}});
 
 function cardLabel(card) {
@@ -143,14 +144,28 @@ $('#discard-dialog').addEventListener('close',()=>$('#view-discards')?.focus({pr
 function canInteract(){return Boolean(table && !pending && !motion.busy && table.status==='playing' && active===table.turn && ['Live','Syncing'].includes(connection));}
 function canAct(){return canInteract()&&!(table.drawPending>0);}
 function drawOne(){if(canInteract()&&table.drawPending>0&&table.reserve.length)sendAction({action:'draw'});}
+function renderHostRequests(){
+ const panel=$('#host-requests'),requests=table.joinRequests||[];
+ panel.hidden=!table.isHost||!requests.length;
+ panel.innerHTML=requests.length?`<span class="eyebrow">YOU HOST THIS TABLE</span><h2>Join requests <span>${requests.length}</span></h2>${requests.map(r=>`<div class="join-request"><strong>${escape(r.name)}</strong><div><button data-approve="${escape(r.id)}" ${decisionBusy?'disabled':''}>Approve</button><button data-deny="${escape(r.id)}" ${decisionBusy?'disabled':''}>Deny</button></div></div>`).join('')}<p id="decision-error" role="alert"></p>`:'';
+ panel.querySelectorAll('[data-approve],[data-deny]').forEach(button=>button.addEventListener('click',()=>decideRequest(button.dataset.approve||button.dataset.deny,button.dataset.approve?'approve':'deny')));
+}
+async function decideRequest(requestId,decision){
+ if(decisionBusy||!table?.isHost)return;
+ const code=table.code;decisionBusy=true;renderHostRequests();
+ try{const result=await request(`/rooms/${code}/decide`,{requestId,decision});if(table?.code===code)applyView(result.view);}
+ catch(error){if(table?.code===code){$('#decision-error').textContent=error.message;announce(error.message);}}
+ finally{decisionBusy=false;if(table?.code===code){const message=$('#decision-error')?.textContent;renderHostRequests();if(message&&$('#decision-error'))$('#decision-error').textContent=message;}}
+}
 function renderRoom(){
+ renderHostRequests();
  $('#room-label').textContent=table.code;
  $('#round-label').textContent=`DEAL ${table.round}`;
  $('#connection').innerHTML=`<span></span> ${escape(connection.toUpperCase())}`;
  const mine=table.rematch[active],other=table.rematch.some((vote,index)=>index!==active&&vote);
  $('#new-deal').textContent=mine?'Deal requested…':other?'Accept new deal':'New deal';
  $('#new-deal').disabled=pending||table.status!=='playing'||mine;
- $('#room-notice').textContent=table.status==='waiting'?'Send the invite to your friends. Play starts when all seats are filled.':other&&!mine?'A player requested a new deal. Everyone must accept to reset together.':mine?'Waiting for all players to accept a new deal.':'';
+ $('#room-notice').textContent=table.status==='waiting'?(table.isHost?'Approve your friends’ join requests above. Play starts when all seats are filled.':'Waiting for the creator to approve the remaining players.'):other&&!mine?'A player requested a new deal. Everyone must accept to reset together.':mine?'Waiting for all players to accept a new deal.':'';
 }
 function applyView(view){
  if(table&&(view.code!==table.code||view.revision<table.revision))return;
@@ -176,13 +191,17 @@ async function sendAction(payload){
  finally{pending=false;if(table?.code===code)renderAll();}
 }
 function codeFromLink(){return location.hash.slice(1).split('/')[0].toUpperCase();}
+function stopLobby(){lobbyEpoch++;clearTimeout(roomTimer);clearTimeout(admissionTimer);admissionCode='';}
 function showLobby(message=''){
+ stopLobby();$('#admission-panel').hidden=true;$('#lobby-form').hidden=false;
  stopLive();motion.baseline([]);$('#discard-dialog').close();table=undefined;selected.clear();pending=false;
  document.body.classList.remove('in-room');$('#lobby').hidden=false;$('#game-view').hidden=true;
  $('#room-code').value=codeFromLink();$('#lobby-error').textContent=message;
  $('#connection').innerHTML='<span></span> ONLINE TABLE';
+ loadRooms();
 }
 function enterRoom(view){
+ stopLobby();
  table=undefined;motion.baseline([]);skipMotionOnce=false;connection='Syncing';selected.clear();
  $('#lobby').hidden=true;$('#game-view').hidden=false;document.body.classList.add('in-room');
  history.replaceState(null,'',`#${view.code}`);applyView(view);connectRoom();
@@ -194,7 +213,7 @@ function connectRoom(){
 async function restoreRoom(){
  const code=codeFromLink();if(!code||!hasSession())return;
  try{const data=await request(`/rooms/${code}`);if(codeFromLink()===code)enterRoom(data.view);}
- catch(error){if(error.status===401)resetSession();if(error.status!==403)$('#lobby-error').textContent=error.message;}
+ catch(error){if(error.status===401)resetSession();if(error.status===403)watchAdmission(code);else $('#lobby-error').textContent=error.message;}
 }
 async function openRoom(create){
  if(pending)return;const form=$('#lobby-form');if(!form.reportValidity())return;
@@ -202,10 +221,48 @@ async function openRoom(create){
  if(!name){$('#lobby-error').textContent='Enter your name.';return;}
  if(!create&&!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(code)){$('#lobby-error').textContent='Enter the six-character room code.';return;}
  pending=true;form.querySelectorAll('button').forEach(b=>b.disabled=true);$('#lobby-error').textContent='Opening your table…';
- try{await ensureSession();localStorage.setItem('21-cards-name',name);const playerCount=Number($('input[name=player-count]:checked').value);localStorage.setItem('21-cards-player-count',String(playerCount));const data=await request(create?'/rooms':`/rooms/${code}/join`,create?{name,playerCount}:{name});pending=false;enterRoom(data.view);}
+ try{await ensureSession();localStorage.setItem('21-cards-name',name);const playerCount=Number($('input[name=player-count]:checked').value);localStorage.setItem('21-cards-player-count',String(playerCount));const data=await request(create?'/rooms':`/rooms/${code}/join`,create?{name,playerCount}:{name});pending=false;if(data.view)enterRoom(data.view);else watchAdmission(code,data.admission);}
  catch(error){if(error.status===401)resetSession();$('#lobby-error').textContent=error.message||'Could not connect. Please try again.';}
  finally{pending=false;form.querySelectorAll('button').forEach(b=>b.disabled=false);}
 }
+async function loadRooms(){
+ const epoch=lobbyEpoch;clearTimeout(roomTimer);$('#refresh-rooms').disabled=true;
+ try{await ensureSession();const data=await request('/rooms');if(epoch!==lobbyEpoch||table)return;
+  $('#rooms-status').textContent=data.rooms.length?'':'No rooms yet. Create the first table.';
+  $('#room-list').innerHTML=data.rooms.map(r=>{
+   const full=r.joinedCount>=r.playerCount,blocked=!r.isMember&&(full||['denied','full'].includes(r.requestStatus));
+   const label=r.isMember?'Return to room':r.requestStatus==='pending'?'View request':r.requestStatus==='denied'?'Request denied':full?'Full':'Request to join';
+   return `<article class="room-summary"><div><h3>${escape(r.hostName)}’s table</h3><p><b>${escape(r.code)}</b> · ${r.joinedCount}/${r.playerCount} players · ${r.status==='playing'?'Playing':'Waiting'}</p></div><button data-room="${escape(r.code)}" data-member="${r.isMember}" data-request="${r.requestStatus}" ${blocked?'disabled':''}>${label}</button></article>`;
+  }).join('');
+  $('#room-list').querySelectorAll('[data-room]').forEach(button=>button.addEventListener('click',async()=>{
+   const code=button.dataset.room;$('#room-code').value=code;
+   if(button.dataset.member==='true'){try{const result=await request(`/rooms/${code}`);if(epoch===lobbyEpoch)enterRoom(result.view);}catch(error){$('#lobby-error').textContent=error.message;}return;}
+   if(button.dataset.request==='pending'){watchAdmission(code);return;}
+   if(!$('#player-name').value.trim()){$('#player-name').focus();$('#lobby-error').textContent='Enter your name to request a seat.';return;}
+   openRoom(false);
+  }));
+ }catch(error){if(epoch===lobbyEpoch){if(error.status===401)resetSession();$('#rooms-status').textContent=error.message;}}
+ finally{if(epoch===lobbyEpoch&&!table){$('#refresh-rooms').disabled=false;roomTimer=setTimeout(loadRooms,12000);}}
+}
+function watchAdmission(code,initial){
+ clearTimeout(admissionTimer);admissionCode=code;history.replaceState(null,'',`#${code}`);$('#lobby-form').hidden=true;$('#admission-panel').hidden=false;
+ $('#lobby-error').textContent='';
+ const epoch=lobbyEpoch;
+ function display(a){
+  const pending=a.status==='pending';
+  $('#admission-heading').textContent=pending?'Waiting for approval':a.status==='denied'?'Request declined':a.status==='full'?'This table filled up':'Request a seat';
+  $('#admission-message').textContent=pending?`${a.hostName} will approve or deny your request for room ${code}. You’ll join automatically once approved.`:a.status==='denied'?`The creator declined your request for ${code}. You can choose another table.`:a.status==='full'?'The remaining seats were approved for other players. Choose another table.':'Go back to rooms and request to join.';
+ }
+ if(initial)display(initial);else $('#admission-message').textContent='Checking your request…';
+ const poll=async()=>{
+  if(epoch!==lobbyEpoch||admissionCode!==code||table)return;
+  try{const data=await request(`/rooms/${code}/admission`);if(epoch!==lobbyEpoch||admissionCode!==code)return;if(data.view){enterRoom(data.view);return;}display(data.admission);if(data.admission.status!=='pending')return;}
+  catch(error){if(epoch!==lobbyEpoch)return;$('#admission-message').textContent=error.message;if([401,404].includes(error.status))return;}
+  admissionTimer=setTimeout(poll,3000);
+ };poll();
+}
+$('#refresh-rooms').addEventListener('click',loadRooms);
+$('#back-to-rooms').addEventListener('click',()=>{history.replaceState(null,'',location.pathname);showLobby();});
 const preferredCount=localStorage.getItem('21-cards-player-count')||'2';
 if(['2','3','4'].includes(preferredCount))$(`input[name=player-count][value="${preferredCount}"]`).checked=true;
 $('#player-name').value=localStorage.getItem('21-cards-name')||'';

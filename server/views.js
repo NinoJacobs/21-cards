@@ -2,6 +2,7 @@
 export function viewFor(room, seat) {
   const game=room.game;
   return {
+    isHost:seat===0,joinRequests:seat===0?(room.join_requests||[]).filter(r=>r.status==='pending').map(r=>({id:r.id,name:r.name,createdAt:r.createdAt})):[],
     code:room.code,seat,playerCount:game.players.length,joinedCount:room.seats?.filter(Boolean).length??(room.status==='playing'?game.players.length:1),status:room.status,revision:room.revision,round:room.round,
     expiresAt:new Date(room.expires_at).toISOString(),rematch:room.rematch,
     drawPending:game.drawPending||0,events:(game.events||[]).map(event=>{
