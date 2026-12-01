@@ -38,7 +38,7 @@ export function deal(names, pick) {
   for (let round = 0; round < 5; round++) {
     for (const player of players) player.hand.push(deck.pop());
   }
-  return { players, reserve: deck };
+  return { players, reserve: deck, turn: 0, turnNumber: 1, tablePiles: Array.from({ length: 4 }, () => []) };
 }
 
 export function sortHand(hand) {
@@ -50,6 +50,7 @@ export function sortHand(hand) {
 export function discardCard(table, playerIndex, cardId, pileIndex) {
   const player = table.players[playerIndex];
   if (!player) throw new Error('Choose a player.');
+  if (table.turn !== playerIndex) throw new Error('Only the current player can play.');
   if (!Number.isInteger(pileIndex) || pileIndex < 0 || pileIndex > 3) {
     throw new Error('Choose one of the four discard piles.');
   }
@@ -57,5 +58,21 @@ export function discardCard(table, playerIndex, cardId, pileIndex) {
   if (cardIndex === -1) throw new Error('Select a card from this player’s hand.');
   const [card] = player.hand.splice(cardIndex, 1);
   player.discards[pileIndex].push(card);
+  table.turn = (table.turn + 1) % table.players.length;
+  table.turnNumber++;
+  return card;
+}
+
+export function placeOnTable(table, playerIndex, cardId, slotIndex) {
+  if (table.turn !== playerIndex) throw new Error('Only the current player can play.');
+  if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 3) {
+    throw new Error('Choose one of the four table slots.');
+  }
+  const player = table.players[playerIndex];
+  if (!player) throw new Error('Choose a player.');
+  const cardIndex = player.hand.findIndex(card => card.id === cardId);
+  if (cardIndex === -1) throw new Error('Select a card from this player’s hand.');
+  const [card] = player.hand.splice(cardIndex, 1);
+  table.tablePiles[slotIndex].push(card);
   return card;
 }
