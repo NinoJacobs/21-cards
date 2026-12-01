@@ -7,7 +7,7 @@
   <meta name="description" content="21 Cards: two decks, a few friends, and a fresh deal. A local card-table prototype for three or four players.">
   <title>21 Cards — Take a seat.</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=2">
 </head>
 <body>
   <div class="app-shell">
@@ -40,6 +40,6 @@
   <dialog id="settings-dialog" aria-labelledby="settings-title"><form id="settings-form"><div class="dialog-heading"><span class="eyebrow">PULL UP A CHAIR</span><button type="button" class="close-dialog icon-button" aria-label="Close table settings">×</button></div><h2 id="settings-title">Your table, your people.</h2><p>Set your seats. Applying changes deals a fresh set of cards.</p><fieldset class="count-options"><legend>Players</legend><label><input type="radio" name="count" value="3" checked><span>3 players</span></label><label><input type="radio" name="count" value="4"><span>4 players</span></label></fieldset><div id="name-fields"></div><button class="deal-button" type="submit"><span>Save &amp; deal</span><span aria-hidden="true">↗</span></button></form></dialog>
   <dialog id="help-dialog" aria-labelledby="help-title"><div class="dialog-heading"><span class="eyebrow">THE OPENING DEAL</span><button class="close-dialog icon-button" aria-label="Close instructions">×</button></div><h2 id="help-title">Meet your twenty-one.</h2><p>This is the table setup for your game, running locally in one browser.</p><ol><li><strong>Two standard decks.</strong> 104 cards, no jokers. The decks are shuffled together.</li><li><strong>21 cards for each player.</strong> 16 form a personal pile. Its top card is face up; the other 15 stay hidden. Five more go into the player’s hand.</li><li><strong>Everyone’s table.</strong> Every player’s side deck stays visible, with only its top card face up. Each player has four separate discard piles, with the top discarded card visible.</li><li><strong>Choose a hand.</strong> Switch player tabs, select a hand card, then tap one of that player’s four discard piles. Cards stack in that pile; only the top is shown. Discarding does not draw a replacement or advance a turn.</li><li><strong>A fresh start.</strong> Shuffle &amp; deal redistributes all cards. Table settings lets you choose three or four players and change names.</li></ol><p class="help-note">This is a local frontend table with dealing and discarding. Turns, drawing, scoring and other card-playing rules haven’t been added yet. Other devices do not share this table; there’s no online multiplayer or backend.</p></dialog>
   <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=2"></script>
 </body>
 </html>

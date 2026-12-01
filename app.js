@@ -1,4 +1,4 @@
-import { deal, sortHand, discardCard } from './game.js';
+import { deal, sortHand, discardCard } from './game.js?v=2';
 
 const symbols = { spades: '♠', hearts: '♥', clubs: '♣', diamonds: '♦' };
 const $ = selector => document.querySelector(selector);
