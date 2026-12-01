@@ -1,87 +1,81 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createDeck,deal,shuffle,sortHand,discardCard,placeOnTable} from '../game.js';
+import {createDeck,deal,shuffle,sortHand,discardCard,placeOnTable,canPlace,nextRank,refillHand,passEmptyHand} from '../game.js';
+const card=(rank,id=rank)=>({rank,id,suit:rank==='JOKER'?'joker':'spades',pack:0});
+function fixture(){return {players:Array.from({length:3},(_,i)=>({name:`Player ${i+1}`,pile:[],hand:[],discards:[[],[],[],[]]})),reserve:[],turn:0,turnNumber:1,tablePiles:[[],[],[],[]],completed:0,lastDraw:0};}
+function allCards(t){return [...t.reserve,...t.tablePiles.flat(),...t.players.flatMap(p=>[...p.pile,...p.hand,...p.discards.flat()])];}
 
-test('two standard decks contain exactly two of each card, no jokers',()=>{
- const deck=createDeck();assert.equal(deck.length,104);assert.equal(new Set(deck.map(c=>c.id)).size,104);
- const faces=new Map();for(const c of deck){const face=c.suit+c.rank;faces.set(face,(faces.get(face)||0)+1);}
- assert.equal(faces.size,52);assert([...faces.values()].every(count=>count===2));
+test('two 54-card packs include four distinct Jokers and two of every normal card',()=>{
+ const deck=createDeck();assert.equal(deck.length,108);assert.equal(new Set(deck.map(c=>c.id)).size,108);
+ assert.equal(deck.filter(c=>c.rank==='JOKER').length,4);
+ for(let pack=0;pack<2;pack++)assert.equal(deck.filter(c=>c.pack===pack&&c.rank==='JOKER').length,2);
+ const normal=deck.filter(c=>c.rank!=='JOKER'),faces=new Map();for(const c of normal)faces.set(c.suit+c.rank,(faces.get(c.suit+c.rank)||0)+1);
+ assert.equal(faces.size,52);assert([...faces.values()].every(n=>n===2));
 });
-for(const count of [3,4])test(`${count} players: 16 pile cards, five hand cards, no omissions or duplication`,()=>{
- for(let round=0;round<30;round++){
- const table=deal(Array.from({length:count},(_,i)=>`Player ${i+1}`));
- assert.equal(table.reserve.length,104-count*21);
- for(const player of table.players){assert.equal(player.pile.length,16);assert.equal(player.hand.length,5);assert(player.pile.at(-1));}
- const cards=[...table.reserve,...table.players.flatMap(p=>[...p.pile,...p.hand])];
- assert.equal(cards.length,104);assert.equal(new Set(cards.map(c=>c.id)).size,104);
+for(const count of [3,4])test(`${count} players: exact deal and card conservation`,()=>{
+ for(let i=0;i<20;i++){const t=deal(Array.from({length:count},(_,j)=>`Player ${j+1}`));assert.equal(t.reserve.length,108-count*21);for(const p of t.players){assert.equal(p.hand.length,5);assert.equal(p.pile.length,16);assert.equal(p.discards.length,4);}assert.equal(new Set(allCards(t).map(c=>c.id)).size,108);}
+});
+test('each of four middle slots enforces Ace through Queen without suit restrictions',()=>{
+ const t=fixture();const sequence=['A','2','3','4','5','6','7','8','9','10','J','Q'];
+ for(let slot=0;slot<4;slot++){
+  for(const [i,rank] of sequence.entries()){
+   const c=card(rank,`${slot}-${rank}`);c.suit=i%2?'hearts':'clubs';t.players[0].hand=[c,card('8','filler')];
+   assert.equal(nextRank(t.tablePiles[slot]),rank);const result=placeOnTable(t,0,c.id,slot);assert.equal(result.rank,rank);assert.equal(result.completed,rank==='Q');assert.equal(t.turn,0);
+  }
+  assert.equal(t.tablePiles[slot].length,0);assert.equal(t.completed,slot+1);
  }
+ assert.equal(t.reserve.length,48);assert.equal(new Set(t.reserve.map(c=>c.id)).size,48);
 });
-test('shuffle and hand sorting preserve original arrays and card identities',()=>{
- const deck=createDeck(),original=deck.map(c=>c.id);const shuffled=shuffle(deck,()=>0);
- assert.deepEqual(deck.map(c=>c.id),original);assert.notDeepEqual(shuffled.map(c=>c.id),original);
- const hand=[deck[30],deck[4],deck[0],deck[14],deck[40]],snapshot=[...hand];
- assert.equal(sortHand(hand).length,5);assert.deepEqual(hand,snapshot);assert.deepEqual(new Set(sortHand(hand).map(c=>c.id)),new Set(hand.map(c=>c.id)));
- assert.throws(()=>deal(['One','Two']));assert.throws(()=>deal(Array(5).fill('Player')));
+test('Kings and Jokers may represent Ace through Jack, but only a natural Queen closes',()=>{
+ for(let value=0;value<12;value++)for(const wild of ['K','JOKER']){const pile=Array.from({length:value},(_,i)=>card('A',String(i)));assert.equal(canPlace(card(wild),pile),value<11);}
+ const t=fixture();t.players[0].hand=[card('K'),card('JOKER'),card('Q')];
+ placeOnTable(t,0,'K',0);placeOnTable(t,0,'JOKER',0);assert.equal(t.tablePiles[0].length,2);
+ t.tablePiles[0]=Array.from({length:11},(_,i)=>card('A',`old-${i}`));t.players[0].hand=[card('K'),card('JOKER'),card('Q')];
+ const before=JSON.stringify(t);for(const wild of ['K','JOKER'])assert.throws(()=>placeOnTable(t,0,wild,0),/real Queen/);assert.equal(JSON.stringify(t),before);
+ const result=placeOnTable(t,0,'Q',0);assert.equal(result.completed,true);assert.equal(t.reserve.length,12);assert.equal(t.tablePiles[0].length,0);
 });
-
-test('four independent discard piles stack cards without losing or duplicating any',()=>{
- const table=deal(['One','Two','Three']);
- assert(table.players.every(p=>p.discards.length===4&&p.discards.every(d=>d.length===0)));
- const player=table.players[0],original=[...player.hand],sideTop=player.pile.at(-1).id;
- for(const [i,card] of original.entries()){
-  const destination=i%4;
-  assert.equal(discardCard(table,0,card.id,destination).id,card.id);
-  assert.equal(player.discards[destination].at(-1).id,card.id);
-  assert.equal(player.hand.length,4-i);
-  for (let next=1;next<3;next++) discardCard(table,next,table.players[next].hand[0].id,0);
+test('invalid rank, slot, player, source and repeated action never mutate state',()=>{
+ const t=fixture();t.players[0].hand=[card('3'),card('A')];t.players[1].hand=[card('A','other')];
+ const before=JSON.stringify(t);assert.throws(()=>placeOnTable(t,0,'3',0));assert.throws(()=>placeOnTable(t,1,'other',0));for(const s of [-1,4,1.5])assert.throws(()=>placeOnTable(t,0,'A',s));assert.throws(()=>discardCard(t,1,'other',0));assert.equal(JSON.stringify(t),before);
+ placeOnTable(t,0,'A',0);const after=JSON.stringify(t);assert.throws(()=>placeOnTable(t,0,'A',1));assert.throws(()=>discardCard(t,0,'A',0));assert.equal(JSON.stringify(t),after);
+});
+test('side and discard sources expose only their top and cannot discard to end turn',()=>{
+ const t=fixture();t.players[0].hand=[card('9')];t.players[0].pile=[card('A','buried'),card('A','top')];
+ assert.throws(()=>placeOnTable(t,0,'buried',0,{type:'side'}));placeOnTable(t,0,'top',0,{type:'side'});assert.equal(t.players[0].pile.at(-1).id,'buried');
+ t.players[0].discards[2]=[card('5','hidden-discard'),card('2','visible-discard')];assert.throws(()=>placeOnTable(t,0,'hidden-discard',0,{type:'discard',pileIndex:2}));
+ placeOnTable(t,0,'visible-discard',0,{type:'discard',pileIndex:2});assert.equal(t.players[0].discards[2].at(-1).id,'hidden-discard');assert.throws(()=>discardCard(t,0,'buried',0));assert.equal(t.turn,0);
+});
+for(const count of [3,4])test(`discard passes clockwise, refills next player to five, wraps ${count} seats`,()=>{
+ const t=deal(Array.from({length:count},(_,i)=>`Player ${i+1}`));const startReserve=t.reserve.length;
+ for(let i=0;i<count;i++){discardCard(t,i,t.players[i].hand[0].id,i%4);assert.equal(t.turn,(i+1)%count);assert.equal(t.players[t.turn].hand.length,5);}
+ assert.equal(t.turnNumber,count+1);assert.equal(t.reserve.length,startReserve-1);assert.equal(allCards(t).length,108);assert.equal(new Set(allCards(t).map(c=>c.id)).size,108);
+});
+test('playing multiple hand cards retains turn; no top-up until empty or next turn',()=>{
+ const t=fixture();t.players[0].hand=['A','2','3','4','5'].map(r=>card(r));t.reserve=['6','7','8','9','10','J'].map(r=>card(r,'draw-'+r));
+ for(const r of ['A','2','3','4'])placeOnTable(t,0,r,0);
+ assert.equal(t.players[0].hand.length,1);assert.equal(t.reserve.length,6);assert.equal(t.turn,0);
+ const result=placeOnTable(t,0,'5',0);assert.equal(result.drawn,5);assert.equal(t.players[0].hand.length,5);assert.equal(t.reserve.length,1);assert.equal(t.turnNumber,1);
+});
+test('Queen recycle returns exact cards, and drawing from a scarce deck never invents cards',()=>{
+ const t=fixture();t.tablePiles[0]=['A','2','3','4','5','6','7','8','9','10','J'].map(r=>card(r));t.players[0].hand=[card('Q')];
+ const result=placeOnTable(t,0,'Q',0);assert.equal(result.completed,true);assert.equal(result.drawn,5);assert.equal(t.reserve.length,7);assert.equal(t.players[0].hand.length,5);assert.equal(allCards(t).length,12);assert.equal(new Set(allCards(t).map(c=>c.id)).size,12);
+ const limited=fixture();limited.reserve=[card('A'),card('2')];assert.equal(refillHand(limited,0),2);assert.equal(limited.players[0].hand.length,2);assert.equal(limited.reserve.length,0);assert.throws(()=>passEmptyHand(limited,0));
+ limited.players[0].hand=[];passEmptyHand(limited,0);assert.equal(limited.turn,1);
+});
+test('shuffle and sort preserve physical cards and input order; Jokers sort last',()=>{
+ const deck=createDeck(),ids=deck.map(c=>c.id);assert.notDeepEqual(shuffle(deck,()=>0).map(c=>c.id),ids);assert.deepEqual(deck.map(c=>c.id),ids);
+ const hand=[card('JOKER'),card('Q'),card('A')],copy=[...hand];assert.equal(sortHand(hand).at(-1).rank,'JOKER');assert.deepEqual(hand,copy);
+});
+test('long mixed-source games conserve all 108 physical cards through plays, draws and recycling',()=>{
+ for(const count of [3,4]){
+  const t=deal(Array.from({length:count},(_,i)=>`Player ${i+1}`));
+  for(let move=0;move<750;move++){
+   const p=t.players[t.turn],candidates=[...p.hand.map(c=>({card:c,source:{type:'hand'}})),...(p.pile.length?[{card:p.pile.at(-1),source:{type:'side'}}]:[]),...p.discards.flatMap((pile,i)=>pile.length?[{card:pile.at(-1),source:{type:'discard',pileIndex:i}}]:[])];
+   const moves=candidates.flatMap(c=>t.tablePiles.flatMap((pile,slot)=>canPlace(c.card,pile)?[{...c,slot}]:[]));
+   if(moves.length&&move%7!==6){const m=moves[move%moves.length];placeOnTable(t,t.turn,m.card.id,m.slot,m.source);}
+   else if(p.hand.length)discardCard(t,t.turn,p.hand[0].id,move%4);
+   else passEmptyHand(t,t.turn);
+   const cards=allCards(t);assert.equal(cards.length,108);assert.equal(new Set(cards.map(c=>c.id)).size,108);assert(t.players.every(player=>player.hand.length<=5));assert(t.tablePiles.every(pile=>pile.length<12));
+  }
  }
- assert.equal(player.discards[0].length,2);assert.equal(player.discards[0][0].id,original[0].id);
- assert.equal(player.pile.length,16);assert.equal(player.pile.at(-1).id,sideTop);
- assert.equal(table.reserve.length,41);assert.equal(table.players[1].hand.length,0);
- const cards=[...table.reserve,...table.players.flatMap(p=>[...p.pile,...p.hand,...p.discards.flat()])];
- assert.equal(cards.length,104);assert.equal(new Set(cards.map(c=>c.id)).size,104);
- assert.throws(()=>discardCard(table,0,original[0].id,0));
-});
-test('invalid piles, another player’s card and repeated discards leave state unchanged',()=>{
- const table=deal(['One','Two','Three','Four']),id=table.players[0].hand[0].id;
- const snapshot=JSON.stringify(table);
- for(const pile of [-1,4,1.5])assert.throws(()=>discardCard(table,0,id,pile));
- assert.throws(()=>discardCard(table,1,id,0));assert.throws(()=>discardCard(table,9,id,0));
- assert.equal(JSON.stringify(table),snapshot);
- discardCard(table,0,id,3);const after=JSON.stringify(table);
- assert.throws(()=>discardCard(table,0,id,3));assert.equal(JSON.stringify(table),after);
-});
-
-for (const count of [3,4]) test(`${count}-player discard ends the turn and wraps to the first seat`,()=>{
- const table=deal(Array.from({length:count},(_,i)=>`Player ${i+1}`));
- assert.equal(table.turn,0);assert.equal(table.turnNumber,1);
- for(let i=0;i<count;i++){
-  const player=table.players[i];discardCard(table,i,player.hand[0].id,0);
-  assert.equal(table.turn,(i+1)%count);assert.equal(table.turnNumber,i+2);
- }
-});
-test('table placements stack in four slots and keep the same turn',()=>{
- const table=deal(['A','B','C']);const cards=[...table.players[0].hand];
- for(let i=0;i<4;i++)placeOnTable(table,0,cards[i].id,i);
- assert.equal(table.turn,0);assert.equal(table.turnNumber,1);assert.equal(table.players[0].hand.length,1);
- for(let i=0;i<4;i++)assert.equal(table.tablePiles[i].at(-1).id,cards[i].id);
- discardCard(table,0,cards[4].id,0);assert.equal(table.turn,1);
- const second=table.players[1].hand[0];placeOnTable(table,1,second.id,0);
- assert.equal(table.tablePiles[0].length,2);assert.equal(table.tablePiles[0].at(-1).id,second.id);
- const all=[...table.reserve,...table.tablePiles.flat(),...table.players.flatMap(p=>[...p.pile,...p.hand,...p.discards.flat()])];
- assert.equal(all.length,104);assert.equal(new Set(all.map(c=>c.id)).size,104);
-});
-test('wrong player, invalid slots and repeated actions cannot mutate the table',()=>{
- const table=deal(['A','B','C']);const before=JSON.stringify(table);
- const id=table.players[0].hand[0].id,other=table.players[1].hand[0].id;
- assert.throws(()=>placeOnTable(table,1,other,0));assert.throws(()=>discardCard(table,1,other,0));
- for(const slot of [-1,4,1.5])assert.throws(()=>placeOnTable(table,0,id,slot));
- assert.equal(JSON.stringify(table),before);
- placeOnTable(table,0,id,0);const after=JSON.stringify(table);
- assert.throws(()=>placeOnTable(table,0,id,0));assert.throws(()=>discardCard(table,0,id,0));
- assert.equal(JSON.stringify(table),after);
- discardCard(table,0,table.players[0].hand[0].id,0);const next=JSON.stringify(table);
- assert.throws(()=>discardCard(table,0,table.players[0].hand[0].id,0));
- assert.throws(()=>placeOnTable(table,0,table.players[0].hand[0].id,0));
- assert.equal(JSON.stringify(table),next);
 });
