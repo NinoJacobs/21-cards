@@ -29,7 +29,7 @@ export function deal(names, pick) {
   const deck = shuffle(createDeck(), pick);
   const players = names.map((name, index) => ({
     id: index, name: String(name).trim().slice(0, 24) || `Player ${index + 1}`,
-    pile: [], hand: [],
+    pile: [], hand: [], discards: Array.from({ length: 4 }, () => []),
   }));
   // Deal around the table, rather than giving each player a contiguous block.
   for (let round = 0; round < 16; round++) {
@@ -43,4 +43,19 @@ export function deal(names, pick) {
 
 export function sortHand(hand) {
   return [...hand].sort((a, b) => SUITS.indexOf(a.suit) - SUITS.indexOf(b.suit) || RANKS.indexOf(a.rank) - RANKS.indexOf(b.rank));
+}
+
+// Transfer one physical card. Validate before changing either array so a stale
+// or repeated action cannot duplicate it or overwrite an existing discard.
+export function discardCard(table, playerIndex, cardId, pileIndex) {
+  const player = table.players[playerIndex];
+  if (!player) throw new Error('Choose a player.');
+  if (!Number.isInteger(pileIndex) || pileIndex < 0 || pileIndex > 3) {
+    throw new Error('Choose one of the four discard piles.');
+  }
+  const cardIndex = player.hand.findIndex(card => card.id === cardId);
+  if (cardIndex === -1) throw new Error('Select a card from this player’s hand.');
+  const [card] = player.hand.splice(cardIndex, 1);
+  player.discards[pileIndex].push(card);
+  return card;
 }

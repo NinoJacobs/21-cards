@@ -1,4 +1,4 @@
-import { deal, sortHand } from './game.js';
+import { deal, sortHand, discardCard } from './game.js';
 
 const symbols = { spades: '♠', hearts: '♥', clubs: '♣', diamonds: '♦' };
 const $ = selector => document.querySelector(selector);
@@ -25,7 +25,7 @@ function face(card, extra = '') {
 }
 
 function renderSeats() {
-  $('#seats').innerHTML = table.players.map((player, index) => `<button class="seat ${index === active ? 'active' : ''}" id="seat-${index}" role="tab" aria-selected="${index === active}" aria-controls="player-table" tabindex="${index === active ? '0' : '-1'}" data-seat="${index}"><span class="seat-avatar">${String(index + 1).padStart(2, '0')}</span><span class="seat-name">${escape(player.name)}<small>${index === active ? 'Viewing this hand' : '16 in pile · 5 in hand'}</small></span><span class="seat-symbol" aria-hidden="true">${symbols[['spades', 'hearts', 'clubs', 'diamonds'][index]]}</span></button>`).join('');
+  $('#seats').innerHTML = table.players.map((player, index) => `<button class="seat ${index === active ? 'active' : ''}" id="seat-${index}" role="tab" aria-selected="${index === active}" aria-controls="player-table" tabindex="${index === active ? '0' : '-1'}" data-seat="${index}"><span class="seat-avatar">${String(index + 1).padStart(2, '0')}</span><span class="seat-name">${escape(player.name)}<small>${index === active ? 'Viewing this hand' : `${player.pile.length} in pile · ${player.hand.length} in hand`}</small></span><span class="seat-symbol" aria-hidden="true">${symbols[['spades', 'hearts', 'clubs', 'diamonds'][index]]}</span></button>`).join('');
   $('#seats').querySelectorAll('button').forEach(button => {
     button.addEventListener('click', () => switchSeat(Number(button.dataset.seat)));
     button.addEventListener('keydown', event => {
@@ -43,17 +43,50 @@ function switchSeat(index) {
   if (index === active) return;
   active = index;
   renderSeats();
+  renderShared();
   renderPlayer();
   announce(`Viewing ${table.players[active].name}'s cards.`);
 }
 
+function renderShared() {
+  $('#shared-players').classList.toggle('four-players', table.players.length === 4);
+  $('#shared-players').innerHTML = table.players.map((player, index) => {
+    const canDiscard = index === active && selected.has(active);
+    return `<article class="public-player ${index === active ? 'current-view' : ''}" data-player="${index}" aria-label="${escape(player.name)}’s public piles"><div class="public-player-heading"><h3><span>${String(index + 1).padStart(2, '0')}</span>${escape(player.name)}</h3><small>${index === active ? 'VIEWING HAND' : `${player.hand.length} IN HAND`}</small></div><div class="public-piles"><div class="public-stock"><span class="public-pile-label">SIDE DECK</span><div class="public-stock-card" role="img" aria-label="${escape(player.name)}’s side deck: ${player.pile.length} cards, top ${cardLabel(player.pile.at(-1))}; ${player.pile.length - 1} face down">${face(player.pile.at(-1), 'compact')}<span class="public-count">${player.pile.length}</span></div></div>${player.discards.map((pile, pileIndex) => `<div class="public-discard"><span class="public-pile-label">PILE ${pileIndex + 1}</span><button class="discard-slot ${canDiscard ? 'can-discard' : ''} ${pile.length ? 'has-cards' : ''}" data-discard-player="${index}" data-discard-pile="${pileIndex}" aria-label="${escape(player.name)}’s discard pile ${pileIndex + 1}: ${pile.length ? `${pile.length} card${pile.length === 1 ? '' : 's'}, top ${cardLabel(pile.at(-1))}` : 'empty'}${canDiscard ? '. Place selected card here' : ''}" ${canDiscard ? '' : 'disabled'}>${pile.length ? `${face(pile.at(-1), 'compact')}<span class="public-count">${pile.length}</span>` : '<span class="empty-slot"><span>+</span>EMPTY</span>'}</button></div>`).join('')}</div></article>`;
+  }).join('');
+  $('#shared-players').querySelectorAll('[data-discard-pile]').forEach(button => button.addEventListener('click', () => {
+    if (Number(button.dataset.discardPlayer) !== active) return;
+    placeDiscard(Number(button.dataset.discardPile));
+  }));
+}
+
+function renderDiscardControls() {
+  const chosen = selected.has(active);
+  $('#discard-controls').innerHTML = `<span>${chosen ? 'DISCARD SELECTED CARD TO' : 'SELECT A HAND CARD TO DISCARD'}</span><div>${[0, 1, 2, 3].map(index => `<button data-place="${index}" ${chosen ? '' : 'disabled'}>Pile ${index + 1} <span aria-hidden="true">↗</span></button>`).join('')}</div>`;
+  $('#discard-controls').querySelectorAll('[data-place]').forEach(button => button.addEventListener('click', () => placeDiscard(Number(button.dataset.place))));
+}
+
+function placeDiscard(pileIndex) {
+  const id = selected.get(active);
+  if (!id) return;
+  const player = table.players[active];
+  const card = discardCard(table, active, id, pileIndex);
+  selected.delete(active);
+  renderSeats();
+  renderShared();
+  renderPlayer();
+  // Keep focus near the hand on long mobile tables.
+  $(`[data-place="${pileIndex}"]`).focus({ preventScroll: true });
+  announce(`${player.name} discarded ${cardLabel(card)} to pile ${pileIndex + 1}. ${player.hand.length} cards left in hand.`);
+}
+
 function renderPlayer() {
   const player = table.players[active];
-  const top = player.pile.at(-1);
   const hand = sorted ? sortHand(player.hand) : player.hand;
   const currentSelection = selected.get(active);
   $('#player-table').setAttribute('aria-labelledby', `seat-${active}`);
-  $('#player-table').innerHTML = `<div class="pile-zone"><div class="zone-heading"><h2>Personal pile</h2><span>16 CARDS</span></div><div class="pile-stage"><span class="pile-shadow"></span><span class="card-back back-bottom" aria-hidden="true"></span><span class="card-back back-middle" aria-hidden="true"></span><div class="pile-top" role="img" aria-label="Personal pile: 16 cards total, top card ${cardLabel(top)}, 15 cards face down">${face(top)}</div><span class="pile-count">16</span></div><p class="pile-caption"><span class="small-eye" aria-hidden="true">◉</span> Top card face up <span>·</span> 15 hidden</p></div><div class="hand-zone"><div class="zone-heading"><h2>${escape(player.name)}’s hand</h2><button id="sort-hand" class="sort-button" aria-pressed="${sorted}">${sorted ? '↶ Dealt order' : '↕ Sort hand'}</button></div><div class="hand" aria-label="Five face-up hand cards">${hand.map((card, index) => `<button class="hand-card ${currentSelection === card.id ? 'selected' : ''}" style="--i:${index}" data-card="${card.id}" aria-label="${cardLabel(card)}" aria-pressed="${currentSelection === card.id}">${face(card)}<span class="card-selection" aria-hidden="true">✓</span></button>`).join('')}</div><div class="hand-caption"><span>${currentSelection ? `${escape(cardLabel(player.hand.find(card => card.id === currentSelection)))} selected` : 'Five cards. All yours.'}</span><small>${currentSelection ? 'Tap again to deselect' : 'Tap a card to select it'}</small></div></div>`;
+  $('#player-table').innerHTML = `<div class="hand-zone"><div class="zone-heading"><h2>${escape(player.name)}’s hand <span class="hand-size">${player.hand.length} cards</span></h2><button id="sort-hand" class="sort-button" aria-pressed="${sorted}">${sorted ? '↶ Dealt order' : '↕ Sort hand'}</button></div><div class="hand" aria-label="${player.hand.length} face-up hand cards">${hand.length ? hand.map((card, index) => `<button class="hand-card ${currentSelection === card.id ? 'selected' : ''}" style="--i:${index}" data-card="${card.id}" aria-label="${cardLabel(card)}" aria-pressed="${currentSelection === card.id}">${face(card)}<span class="card-selection" aria-hidden="true">✓</span></button>`).join('') : '<p class="empty-hand">Your hand is empty. All five cards are on your discard piles.</p>'}</div><div class="hand-caption"><span>${currentSelection ? `${escape(cardLabel(player.hand.find(card => card.id === currentSelection)))} selected` : hand.length ? 'Choose a card from your hand.' : 'No cards left in hand.'}</span><small>${currentSelection ? 'Choose a discard pile above' : hand.length ? 'Tap a card to select it' : 'Shuffle & deal for a fresh start'}</small></div><div id="discard-controls" class="discard-controls"></div><p class="discard-hint">Discarding moves the card out of your hand. No replacement is drawn.</p></div>`;
+  renderDiscardControls();
   $('#sort-hand').addEventListener('click', () => {
     sorted = !sorted;
     renderPlayer();
@@ -70,8 +103,10 @@ function renderPlayer() {
       card.setAttribute('aria-pressed', String(isSelected));
     });
     const chosen = player.hand.find(card => card.id === selected.get(active));
-    $('.hand-caption span').textContent = chosen ? `${cardLabel(chosen)} selected` : 'Five cards. All yours.';
-    $('.hand-caption small').textContent = chosen ? 'Tap again to deselect' : 'Tap a card to select it';
+    $('.hand-caption span').textContent = chosen ? `${cardLabel(chosen)} selected` : 'Choose a card from your hand.';
+    $('.hand-caption small').textContent = chosen ? 'Choose a discard pile above or below' : 'Tap a card to select it';
+    renderShared();
+    renderDiscardControls();
   }));
 }
 
@@ -86,6 +121,7 @@ function newDeal() {
   $('#player-total').textContent = names.length;
   $('#reserve-total').textContent = table.reserve.length;
   renderSeats();
+  renderShared();
   renderPlayer();
   $('.table-wrap').classList.remove('dealt');
   requestAnimationFrame(() => requestAnimationFrame(() => $('.table-wrap').classList.add('dealt')));
