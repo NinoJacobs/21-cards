@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#132f2a">
+  <meta name="description" content="21 Cards: two decks, a few friends, and a fresh deal. A local card-table prototype for three or four players.">
+  <title>21 Cards — Take a seat.</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="site-header">
+      <a href="./" class="brand" aria-label="21 Cards home"><span class="brand-icon">21<span>♠</span></span><span>TWENTY<br>ONE CARDS</span></a>
+      <div class="header-right"><span class="local-badge"><span></span> LOCAL TABLE</span><button id="help-open" class="icon-button" aria-label="About this table">?</button></div>
+    </header>
+    <main>
+      <section class="intro">
+        <div><p class="eyebrow">TWO DECKS. GOOD COMPANY.</p><h1>Take a seat.<br><em>Make it twenty-one.</em></h1><p class="intro-copy">Your own pile. Five in hand. A fresh start.</p></div>
+        <button id="new-deal" class="deal-button"><span class="shuffle-icon" aria-hidden="true">⇄</span><span>Shuffle &amp; deal</span><span aria-hidden="true">↗</span></button>
+      </section>
+      <section class="table-wrap" aria-label="Card table">
+        <div class="table-topline"><span class="table-label"><span class="live-dot"></span> THE TABLE IS SET</span><span class="deal-number" id="deal-number">DEAL 01</span></div>
+        <div class="table-summary"><div><span class="summary-big">2</span><span>STANDARD<br>DECKS</span></div><i></i><div><span class="summary-big" id="player-total">3</span><span>SEATS AT<br>THE TABLE</span></div><i></i><div><span class="summary-big" id="reserve-total">41</span><span>CARDS IN<br>RESERVE</span></div><button class="table-settings" id="settings-open" aria-label="Change players and names"><span aria-hidden="true">⚙</span> Table settings</button></div>
+        <div class="seats" id="seats" role="tablist" aria-label="Choose a player"></div>
+        <section class="player-table" id="player-table" role="tabpanel" aria-label="Selected player's cards"></section>
+        <div class="table-bottom"><p><span aria-hidden="true">♣</span> Two packs. No jokers. All 104 cards accounted for.</p><span class="setup-tag">THE OPENING DEAL</span></div>
+      </section>
+      <div class="below-table"><p><span aria-hidden="true">↔</span> Switch seats to see each player’s five-card hand.</p><p>Made for a proper game night.</p></div>
+      <section class="deal-breakdown" aria-label="How the deal works"><span class="eyebrow">A LITTLE TABLE MATH</span><div><strong>16</strong><p>in your personal pile<br><span>15 hidden · 1 face up</span></p><span class="plus">+</span><strong>5</strong><p>in your hand<br><span>All face up</span></p><span class="equals">=</span><strong class="gold">21</strong><p>cards per player<br><span>A good place to start</span></p></div></section>
+    </main>
+    <footer><span>21 CARDS</span><p>Just the cards. Just your browser.</p><button id="help-footer">How this table works ↗</button></footer>
+  </div>
+  <dialog id="settings-dialog" aria-labelledby="settings-title"><form id="settings-form"><div class="dialog-heading"><span class="eyebrow">PULL UP A CHAIR</span><button type="button" class="close-dialog icon-button" aria-label="Close table settings">×</button></div><h2 id="settings-title">Your table, your people.</h2><p>Set your seats. Applying changes deals a fresh set of cards.</p><fieldset class="count-options"><legend>Players</legend><label><input type="radio" name="count" value="3" checked><span>3 players</span></label><label><input type="radio" name="count" value="4"><span>4 players</span></label></fieldset><div id="name-fields"></div><button class="deal-button" type="submit"><span>Save &amp; deal</span><span aria-hidden="true">↗</span></button></form></dialog>
+  <dialog id="help-dialog" aria-labelledby="help-title"><div class="dialog-heading"><span class="eyebrow">THE OPENING DEAL</span><button class="close-dialog icon-button" aria-label="Close instructions">×</button></div><h2 id="help-title">Meet your twenty-one.</h2><p>This is the table setup for your game, running locally in one browser.</p><ol><li><strong>Two standard decks.</strong> 104 cards, no jokers. The decks are shuffled together.</li><li><strong>21 cards for each player.</strong> 16 form a personal pile. Its top card is face up; the other 15 stay hidden. Five more go into the player’s hand.</li><li><strong>Take a look around.</strong> Switch player tabs to see their cards. Tap a hand card to select it; tap again to put it back. Selection does not play a card.</li><li><strong>A fresh start.</strong> Shuffle &amp; deal redistributes all cards. Table settings lets you choose three or four players and change names.</li></ol><p class="help-note">This version covers the opening deal. Turns, scoring and card-playing rules haven’t been added yet. There’s no online multiplayer or backend.</p></dialog>
+  <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
