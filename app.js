@@ -7,6 +7,7 @@ const escape = text => String(text).replace(/[&<>"']/g, char => ({'&':'&amp;', '
 let names = [], connection = 'Connecting', pending = false;
 let active = 0, table, sorted = false, feedback = '';
 const selected = new Map();
+let inspectedPile = 0;
 
 function cardLabel(card) {
   if (!card) return 'empty';
@@ -26,7 +27,8 @@ function face(card, extra = '') {
 function selection() {
   const choice = active === table.turn ? selected.get(active) : undefined;
   if (!choice) return null;
-  const card = sourceCards(table.players[active], choice.source).find(c => c.id === choice.id);
+  const cards = sourceCards(table.players[active], choice.source);
+  const card = choice.source.type === 'hand' ? cards.find(c=>c.id===choice.id) : cards.at(-1)?.id===choice.id ? cards.at(-1) : null;
   return card ? { ...choice, card } : null;
 }
 function sourceLabel(source) { return source.type === 'side' ? 'side deck' : source.type === 'discard' ? `discard pile ${source.pileIndex + 1}` : 'hand'; }
@@ -39,6 +41,7 @@ function renderAll() {
   if (!table) return;
   $('#reserve-total').textContent = table.reserve.length;
   renderShared(); renderPlayer(); renderRoom();
+  if ($('#discard-dialog').open) renderDiscardInspector();
 }
 function chooseCard(id, source) {
   if (!canAct()) return;
@@ -54,8 +57,9 @@ function chooseCard(id, source) {
 }
 function renderShared() {
   const current = table.players[table.turn], choice = selection();
-  $('#turn-banner').innerHTML = `<span class="turn-dot"></span><strong>${table.status === 'waiting' ? 'Waiting for your friend…' : active === table.turn ? 'Your turn' : `${escape(current.name)}’s turn`}</strong><span>TURN ${table.turnNumber}</span><small>${table.status === 'waiting' ? 'Invite your friend to start' : active === table.turn ? 'Your turn · discard to finish' : 'Waiting for their move'}</small>`;
-  const positions = table.players.map((_,index)=>index===active?'south':'north');
+  $('#turn-banner').innerHTML = `<span class="turn-dot"></span><strong>${table.status === 'waiting' ? `Waiting for players · ${table.joinedCount}/${table.playerCount}` : active === table.turn ? 'Your turn' : `${escape(current.name)}’s turn`}</strong><span>TURN ${table.turnNumber}</span><small>${table.status === 'waiting' ? 'Invite the remaining players' : active === table.turn ? 'Your turn · discard to finish' : 'Waiting for their move'}</small>`;
+  const positions = table.players.map((_,index)=>table.players.length===2?(index===active?'south':'north'):['south','west','north','east'][(index-active+table.players.length)%table.players.length]);
+  $('#shared-players').classList.toggle('two-player',table.players.length===2);
   const players = table.players.map((player, index) => {
     const onTurn = index === active && canAct();
     const discardTarget = onTurn && choice?.source.type === 'hand';
@@ -93,10 +97,11 @@ function renderPlayer() {
   const hand = sorted ? sortHand(player.hand) : player.hand;
   const noPlay = onTurn && !hasLegalPlay(player);
   const legalCount = choice ? table.tablePiles.filter(p => canPlace(choice.card, p)).length : 0;
-  const caption = choice ? `${cardLabel(choice.card)} · ${sourceLabel(choice.source)} selected` : table.status === 'waiting' ? 'Waiting for your friend to join.' : pending ? 'Confirming your move…' : !['Live','Syncing'].includes(connection) ? 'Reconnecting to the table…' : !onTurn ? `Waiting for ${table.players[table.turn].name} to finish their turn.` : noPlay ? 'No legal plays. Discard a hand card to end your turn.' : 'Select a hand card or the top of your own piles.';
+  const caption = choice ? `${cardLabel(choice.card)} · ${sourceLabel(choice.source)} selected` : table.status === 'waiting' ? 'Waiting for all players to join.' : pending ? 'Confirming your move…' : !['Live','Syncing'].includes(connection) ? 'Reconnecting to the table…' : !onTurn ? `Waiting for ${table.players[table.turn].name} to finish their turn.` : noPlay ? 'No legal plays. Discard a hand card to end your turn.' : 'Select a hand card or the top of your own piles.';
   $('#player-table').setAttribute('aria-label', 'Your private hand');
-  $('#player-table').innerHTML = `<div class="hand-zone"><div class="zone-heading"><h2>Your private hand <span class="hand-size">${player.hand.length} cards</span></h2><button id="sort-hand" class="sort-button" aria-pressed="${sorted}">${sorted ? '↶ Dealt order' : '↕ Sort hand'}</button></div><div class="hand" aria-label="${player.hand.length} face-up hand cards">${hand.length ? hand.map((card, index) => `<button class="hand-card ${choice?.id === card.id ? 'selected' : ''}" style="--i:${index}" data-card="${card.id}" ${onTurn ? '' : 'disabled'} aria-label="${cardLabel(card)}" aria-pressed="${choice?.id === card.id}">${face(card)}<span class="card-selection" aria-hidden="true">✓</span></button>`).join('') : '<p class="empty-hand">Hand and draw deck empty. Play a visible pile card, or end your turn below.</p>'}</div><div class="hand-caption"><span>${escape(caption)}</span><small>${choice ? legalCount ? `${legalCount} legal table ${legalCount === 1 ? 'slot' : 'slots'} highlighted` : 'No legal slot · choose another card or discard' : onTurn ? 'Kings & Jokers are wild · a real Queen closes' : 'View only until this player’s turn'}</small></div><p class="move-feedback" role="status">${escape(feedback)}</p><div id="discard-controls" class="discard-controls"></div><p class="discard-hint">Refill to 5 at turn start. An empty hand refills during your turn. Play as many cards as you can; discard to finish.</p></div>`;
+  $('#player-table').innerHTML = `<div class="hand-zone"><div class="zone-heading"><h2>Your private hand <span class="hand-size">${player.hand.length} cards</span></h2><div class="hand-tools"><button id="view-discards" class="sort-button">View discards</button><button id="sort-hand" class="sort-button" aria-pressed="${sorted}">${sorted ? '↶ Dealt order' : '↕ Sort hand'}</button></div></div><div class="hand" aria-label="${player.hand.length} face-up hand cards">${hand.length ? hand.map((card, index) => `<button class="hand-card ${choice?.id === card.id ? 'selected' : ''}" style="--i:${index}" data-card="${card.id}" ${onTurn ? '' : 'disabled'} aria-label="${cardLabel(card)}" aria-pressed="${choice?.id === card.id}">${face(card)}<span class="card-selection" aria-hidden="true">✓</span></button>`).join('') : '<p class="empty-hand">Hand and draw deck empty. Play a visible pile card, or end your turn below.</p>'}</div><div class="hand-caption"><span>${escape(caption)}</span><small>${choice ? legalCount ? `${legalCount} legal table ${legalCount === 1 ? 'slot' : 'slots'} highlighted` : 'No legal slot · choose another card or discard' : onTurn ? 'Kings & Jokers are wild · a real Queen closes' : 'View only until this player’s turn'}</small></div><p class="move-feedback" role="status">${escape(feedback)}</p><div id="discard-controls" class="discard-controls"></div><p class="discard-hint">Refill to 5 at turn start. An empty hand refills during your turn. Play as many cards as you can; discard to finish.</p></div>`;
   renderDiscardControls();
+  $('#view-discards').addEventListener('click', openDiscardInspector);
   $('#sort-hand').addEventListener('click', () => { sorted = !sorted; renderPlayer(); $('#sort-hand').focus(); });
   $('#player-table').querySelectorAll('.hand-card').forEach(button => button.addEventListener('click', () => {
     chooseCard(button.dataset.card, { type: 'hand' });
@@ -104,18 +109,43 @@ function renderPlayer() {
     $(`[data-card="${button.dataset.card}"]`)?.focus({ preventScroll: true });
   }));
 }
+function openDiscardInspector() {
+  if (!table) return;
+  const piles = table.players[active].discards;
+  if (!piles[inspectedPile].length) inspectedPile = Math.max(0, piles.findIndex(pile => pile.length));
+  renderDiscardInspector();
+  $('#discard-dialog').showModal();
+}
+function renderDiscardInspector() {
+  const piles = table.players[active].discards;
+  $('#discard-tabs').innerHTML = piles.map((pile,index)=>`<button id="discard-tab-${index}" role="tab" aria-controls="discard-cards" aria-selected="${index===inspectedPile}" tabindex="${index===inspectedPile?0:-1}" data-inspect="${index}">Pile ${index+1}<span>${pile.length}</span></button>`).join('');
+  const cards = [...piles[inspectedPile]].reverse();
+  $('#discard-cards').setAttribute('aria-labelledby',`discard-tab-${inspectedPile}`);
+  $('#discard-cards').innerHTML = cards.length ? cards.map((card,index)=>`<figure class="inspected-card" data-inspected-card="${card.id}"><div role="img" aria-label="${cardLabel(card)}${index===0?', top card':', covered card'}">${face(card)}</div><figcaption>${index===0?'TOP CARD':`${index+1} FROM TOP`}</figcaption></figure>`).join('') : '<p class="inspector-empty">This pile is empty.</p>';
+  $('#discard-tabs').querySelectorAll('button').forEach(button=>{
+    button.addEventListener('click',()=>{inspectedPile=Number(button.dataset.inspect);renderDiscardInspector();$(`#discard-tab-${inspectedPile}`).focus();});
+    button.addEventListener('keydown',event=>{
+      const next={ArrowRight:(inspectedPile+1)%4,ArrowLeft:(inspectedPile+3)%4,Home:0,End:3}[event.key];
+      if(next!==undefined){event.preventDefault();inspectedPile=next;renderDiscardInspector();$(`#discard-tab-${next}`).focus();}
+    });
+  });
+}
+$('#discard-close').addEventListener('click',()=>$('#discard-dialog').close());
+$('#discard-dialog').addEventListener('close',()=>$('#view-discards')?.focus({preventScroll:true}));
+
 function canAct(){return Boolean(table && !pending && table.status==='playing' && active===table.turn && ['Live','Syncing'].includes(connection));}
 function renderRoom(){
  $('#room-label').textContent=table.code;
  $('#round-label').textContent=`DEAL ${table.round}`;
  $('#connection').innerHTML=`<span></span> ${escape(connection.toUpperCase())}`;
- const mine=table.rematch[active],other=table.rematch[active===0?1:0];
+ const mine=table.rematch[active],other=table.rematch.some((vote,index)=>index!==active&&vote);
  $('#new-deal').textContent=mine?'Deal requested…':other?'Accept new deal':'New deal';
  $('#new-deal').disabled=pending||table.status!=='playing'||mine;
- $('#room-notice').textContent=table.status==='waiting'?'Send the invite to your friend. Play starts when they join.':other&&!mine?'Your friend requested a new deal. Tap “Accept new deal” to reset together.':mine?'Waiting for your friend to accept a new deal.':'';
+ $('#room-notice').textContent=table.status==='waiting'?'Send the invite to your friends. Play starts when all seats are filled.':other&&!mine?'A player requested a new deal. Everyone must accept to reset together.':mine?'Waiting for all players to accept a new deal.':'';
 }
 function applyView(view){
  if(table && (view.code!==table.code || view.revision<=table.revision))return;
+ if(table&&view.round!==table.round)selected.clear();
  table={...view,reserve:{length:view.reserveCount}};active=view.seat;names=view.players.map(p=>p.name);
  const chosen=selected.get(active);if(chosen&&!sourceCards(table.players[active],chosen.source).some(c=>c.id===chosen.id))selected.delete(active);
  feedback=view.message||'';
@@ -133,7 +163,7 @@ async function sendAction(payload){
 }
 function codeFromLink(){return location.hash.slice(1).split('/')[0].toUpperCase();}
 function showLobby(message=''){
- stopLive();table=undefined;selected.clear();pending=false;
+ stopLive();$('#discard-dialog').close();table=undefined;selected.clear();pending=false;
  document.body.classList.remove('in-room');$('#lobby').hidden=false;$('#game-view').hidden=true;
  $('#room-code').value=codeFromLink();$('#lobby-error').textContent=message;
  $('#connection').innerHTML='<span></span> ONLINE TABLE';
@@ -158,10 +188,12 @@ async function openRoom(create){
  if(!name){$('#lobby-error').textContent='Enter your name.';return;}
  if(!create&&!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(code)){$('#lobby-error').textContent='Enter the six-character room code.';return;}
  pending=true;form.querySelectorAll('button').forEach(b=>b.disabled=true);$('#lobby-error').textContent='Opening your table…';
- try{await ensureSession();localStorage.setItem('21-cards-name',name);const data=await request(create?'/rooms':`/rooms/${code}/join`,{name});pending=false;enterRoom(data.view);}
+ try{await ensureSession();localStorage.setItem('21-cards-name',name);const playerCount=Number($('input[name=player-count]:checked').value);localStorage.setItem('21-cards-player-count',String(playerCount));const data=await request(create?'/rooms':`/rooms/${code}/join`,create?{name,playerCount}:{name});pending=false;enterRoom(data.view);}
  catch(error){if(error.status===401)resetSession();$('#lobby-error').textContent=error.message||'Could not connect. Please try again.';}
  finally{pending=false;form.querySelectorAll('button').forEach(b=>b.disabled=false);}
 }
+const preferredCount=localStorage.getItem('21-cards-player-count')||'2';
+if(['2','3','4'].includes(preferredCount))$(`input[name=player-count][value="${preferredCount}"]`).checked=true;
 $('#player-name').value=localStorage.getItem('21-cards-name')||'';
 $('#lobby-form').addEventListener('submit',event=>{event.preventDefault();openRoom(false);});
 $('#create-room').addEventListener('click',()=>openRoom(true));

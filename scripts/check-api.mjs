@@ -8,7 +8,7 @@ assert.equal((await call(path,'')).status,401);assert.equal((await call(path,c))
 assert.equal((await call(path+'/action',a,{action:'discard',cardId:created.view.players[0].hand[0].id,slotIndex:0,revision:created.view.revision,actionId:randomUUID()})).status,409);
 const joined=await call(path+'/join',b,{name:'API Friend'});assert.equal(joined.status,200);assert.equal(joined.view.seat,1);assert.equal(joined.view.players[0].hand.length,0);assert.equal(joined.view.players[1].hand.length,5);assert.equal((await call(path+'/join',c,{name:'Outsider'})).status,409);
 let host=(await call(path,a)).view,guest=(await call(path,b)).view;
-function privacy(view){assert.equal(view.players[1-view.seat].hand.length,0);for(const p of view.players){assert(p.pile.length<=1);p.discards.forEach(d=>assert(d.length<=1));}assert(!('reserve' in view));assert(!('game' in view));}
+function privacy(view){assert.equal(view.players[1-view.seat].hand.length,0);for(const [index,p] of view.players.entries()){assert(p.pile.length<=1);if(index!==view.seat)p.discards.forEach(d=>assert(d.length<=1));}assert(!('reserve' in view));assert(!('game' in view));}
 privacy(host);privacy(guest);assert.equal(new Set([...host.players[0].hand,...guest.players[1].hand].map(c=>c.id)).size,10);
 const action=(view,payload)=>({...payload,revision:view.revision,actionId:randomUUID()});
 assert.equal((await call(path+'/action',b,action(guest,{action:'discard',cardId:guest.players[1].hand[0].id,slotIndex:0}))).status,403);
