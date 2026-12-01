@@ -160,6 +160,8 @@ async function decideRequest(requestId,decision){
 function renderRoom(){
  renderHostRequests();
  $('#room-label').textContent=table.code;
+ $('#leave-room').textContent=table.isHost?'Close & leave':'Leave';
+ $('#leave-room').disabled=pending;
  $('#round-label').textContent=`DEAL ${table.round}`;
  $('#connection').innerHTML=`<span></span> ${escape(connection.toUpperCase())}`;
  const mine=table.rematch[active],other=table.rematch.some((vote,index)=>index!==active&&vote);
@@ -167,8 +169,10 @@ function renderRoom(){
  $('#new-deal').disabled=pending||table.status!=='playing'||mine;
  $('#room-notice').textContent=table.status==='waiting'?(table.isHost?'Approve your friends’ join requests above. Play starts when all seats are filled.':'Waiting for the creator to approve the remaining players.'):other&&!mine?'A player requested a new deal. Everyone must accept to reset together.':mine?'Waiting for all players to accept a new deal.':'';
 }
+function roomClosed(message='The host closed this room.'){history.replaceState(null,'',location.pathname);showLobby(message);announce(message);}
 function applyView(view){
  if(table&&(view.code!==table.code||view.revision<table.revision))return;
+ if(view.status==='closed'){roomClosed(view.message);return;}
  if(table&&view.revision===table.revision){if(skipMotionOnce){motion.baseline(view.events||[]);skipMotionOnce=false;}return;}
  const baseline=!table||view.round!==table.round||document.hidden||skipMotionOnce;
  const events=view.events||[],origins=baseline?new Map():motion.capture(events);
@@ -187,7 +191,7 @@ async function sendAction(payload){
  const code=table.code,revision=table.revision;
  pending=true;renderAll();
  try{const data=await request(`/rooms/${code}/action`,{...payload,revision,actionId:crypto.randomUUID()});if(table?.code!==code)return;selected.clear();applyView(data.view);}
- catch(error){if(table?.code!==code)return;const message=error.message||'Connection interrupted. Refreshing the table…';try{const data=await request(`/rooms/${code}`);applyView(data.view);}catch{}feedback=message;announce(feedback);}
+ catch(error){if(table?.code!==code)return;if([404,410].includes(error.status)){roomClosed(error.message);return;}const message=error.message||'Connection interrupted. Refreshing the table…';try{const data=await request(`/rooms/${code}`);applyView(data.view);}catch{}feedback=message;announce(feedback);}
  finally{pending=false;if(table?.code===code)renderAll();}
 }
 function codeFromLink(){return location.hash.slice(1).split('/')[0].toUpperCase();}
@@ -208,7 +212,7 @@ function enterRoom(view){
 }
 function connectRoom(){
  if(!table)return;const code=table.code;
- startLive(code,view=>{if(table?.code===code)applyView(view);},status=>{if(table?.code===code&&connection!==status){connection=status;renderAll();}},error=>{if(table?.code===code&&[401,404].includes(error.status)){feedback=error.message;renderAll();}});
+ startLive(code,view=>{if(table?.code===code)applyView(view);},status=>{if(table?.code===code&&connection!==status){connection=status;renderAll();}},error=>{if(table?.code!==code)return;if([404,410].includes(error.status)){roomClosed(error.message);return;}if(error.status===401){feedback=error.message;renderAll();}});
 }
 async function restoreRoom(){
  const code=codeFromLink();if(!code||!hasSession())return;
@@ -232,8 +236,13 @@ async function loadRooms(){
   $('#room-list').innerHTML=data.rooms.map(r=>{
    const full=r.joinedCount>=r.playerCount,blocked=!r.isMember&&(full||['denied','full'].includes(r.requestStatus));
    const label=r.isMember?'Return to room':r.requestStatus==='pending'?'View request':r.requestStatus==='denied'?'Request denied':full?'Full':'Request to join';
-   return `<article class="room-summary"><div><h3>${escape(r.hostName)}’s table</h3><p><b>${escape(r.code)}</b> · ${r.joinedCount}/${r.playerCount} players · ${r.status==='playing'?'Playing':'Waiting'}</p></div><button data-room="${escape(r.code)}" data-member="${r.isMember}" data-request="${r.requestStatus}" ${blocked?'disabled':''}>${label}</button></article>`;
+   return `<article class="room-summary"><div><h3>${escape(r.hostName)}’s table</h3><p><b>${escape(r.code)}</b> · ${r.joinedCount}/${r.playerCount} players · ${r.status==='playing'?'Playing':'Waiting'}</p></div><div class="room-summary-actions"><button data-room="${escape(r.code)}" data-member="${r.isMember}" data-request="${r.requestStatus}" ${blocked?'disabled':''}>${label}</button>${r.isHost?`<button class="close-owned-room" data-close-room="${escape(r.code)}">Close room</button>`:''}</div></article>`;
   }).join('');
+  $('#room-list').querySelectorAll('[data-close-room]').forEach(button=>button.addEventListener('click',async()=>{
+   button.disabled=true;button.textContent='Closing…';
+   try{await request(`/rooms/${button.dataset.closeRoom}/close`,{});if(epoch===lobbyEpoch){$('#lobby-error').textContent='Room closed. You can create a new table.';await loadRooms();}}
+   catch(error){if(epoch===lobbyEpoch){$('#lobby-error').textContent=error.message;button.disabled=false;button.textContent='Close room';}}
+  }));
   $('#room-list').querySelectorAll('[data-room]').forEach(button=>button.addEventListener('click',async()=>{
    const code=button.dataset.room;$('#room-code').value=code;
    if(button.dataset.member==='true'){try{const result=await request(`/rooms/${code}`);if(epoch===lobbyEpoch)enterRoom(result.view);}catch(error){$('#lobby-error').textContent=error.message;}return;}
@@ -257,7 +266,7 @@ function watchAdmission(code,initial){
  const poll=async()=>{
   if(epoch!==lobbyEpoch||admissionCode!==code||table)return;
   try{const data=await request(`/rooms/${code}/admission`);if(epoch!==lobbyEpoch||admissionCode!==code)return;if(data.view){enterRoom(data.view);return;}display(data.admission);if(data.admission.status!=='pending')return;}
-  catch(error){if(epoch!==lobbyEpoch)return;$('#admission-message').textContent=error.message;if([401,404].includes(error.status))return;}
+  catch(error){if(epoch!==lobbyEpoch)return;$('#admission-message').textContent=error.message;if([401,404,410].includes(error.status)){$('#admission-heading').textContent=error.status===410?'Room closed':'Request unavailable';return;}}
   admissionTimer=setTimeout(poll,3000);
  };poll();
 }
@@ -270,12 +279,28 @@ $('#lobby-form').addEventListener('submit',event=>{event.preventDefault();openRo
 $('#create-room').addEventListener('click',()=>openRoom(true));
 $('#new-deal').addEventListener('click',()=>sendAction({action:'rematch'}));
 $('#copy-invite').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(location.href);$('#copy-invite').textContent='✓ Link copied';setTimeout(()=>$('#copy-invite').textContent='Copy invite ↗',2200);}catch{feedback=`Invite link: ${location.href}`;renderAll();}});
-$('#leave-room').addEventListener('click',()=>{history.replaceState(null,'',location.pathname);showLobby();});
+async function leaveRoom(){
+ if(!table||pending)return;
+ const code=table.code,isHost=table.isHost;pending=true;renderAll();
+ try{if(isHost)await request(`/rooms/${code}/close`,{});if(table?.code===code)roomClosed(isHost?'You closed the room for everyone.':'You left the table.');}
+ catch(error){if(table?.code===code){if([404,410].includes(error.status))roomClosed(error.message);else{feedback=error.message;announce(feedback);}}}
+ finally{pending=false;if(table?.code===code)renderAll();}
+}
+$('#leave-room').addEventListener('click',leaveRoom);
+$('.brand').addEventListener('click',event=>{if(table){event.preventDefault();leaveRoom();}});
 for(const button of [$('#help-open'),$('#help-footer')])button.addEventListener('click',()=>$('#help-dialog').showModal());
 $('.close-dialog').addEventListener('click',()=>$('#help-dialog').close());
 window.addEventListener('online',()=>{if(table){skipMotionOnce=true;motion.cancel();connectRoom();}});
 document.addEventListener('visibilitychange',()=>{if(table){skipMotionOnce=true;motion.cancel();if(!document.hidden)connectRoom();}});
 window.addEventListener('resize',()=>motion.cancel());
-window.addEventListener('hashchange',()=>{showLobby();restoreRoom();});
+window.addEventListener('hashchange',async()=>{
+ const previous=table,destination=location.hash;
+ if(previous?.isHost&&codeFromLink()!==previous.code){
+  try{await request(`/rooms/${previous.code}/close`,{});}
+  catch(error){if(![404,410].includes(error.status)){history.replaceState(null,'',`#${previous.code}`);feedback=error.message;renderAll();return;}}
+ }
+ history.replaceState(null,'',location.pathname+location.search+destination);
+ showLobby();restoreRoom();
+});
 window.addEventListener('beforeunload',stopLive);
 showLobby();restoreRoom();

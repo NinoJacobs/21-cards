@@ -36,3 +36,8 @@ test('older discard animations do not expose a covered opponent card on refresh'
  const room={game,code:'ABC234',status:'playing',revision:5,round:1,expires_at:new Date(),rematch:[false,false]};
  const own=viewFor(room,0),other=viewFor(room,1);assert.equal(own.events[0].card.id,cards[0].id);assert.equal(other.events[0].card,undefined);assert.equal(other.events[1].card.id,cards[1].id);assert(!JSON.stringify(other).includes(cards[0].id));
 });
+
+test('closed rooms publish only a card-free closure marker to every seated player',()=>{
+ const room={code:'ABC234',closed_at:new Date(),revision:12,game:{secret:'hidden'}};
+ for(const seat of [0,1,2,3])assert.deepEqual(viewFor(room,seat),{code:'ABC234',seat,revision:12,status:'closed',message:'The host closed this room.'});
+});

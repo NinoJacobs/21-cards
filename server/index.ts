@@ -16,7 +16,7 @@ app.use('*',async(c,next)=>{const origin=c.req.header('Origin');if(origin&&!orig
 app.use('*',cors({origin:origins,allowHeaders:['Content-Type','Authorization'],allowMethods:['GET','POST','OPTIONS'],maxAge:3600}));
 app.use('*',bodyLimit({maxSize:4096,onError:c=>c.json({error:'Request too large.'},413)}));
 app.onError((error,c)=>{if(error instanceof ApiError||error instanceof AdmissionError)return c.json({error:error.message},error.status as any);console.error('Cards API failure',error.name);return c.json({error:'The game server is temporarily unavailable. Please try again.'},503);});
-app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4],protocol:4}));
+app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4],protocol:5}));
 async function body(c:any){try{const data=await c.req.json();if(!data||typeof data!=='object'||Array.isArray(data))throw Error();return data;}catch{throw new ApiError(400,'Send a valid JSON object.');}}
 function nameOf(value:unknown){if(typeof value!=='string'||!value.trim()||value.trim().length>24)throw new ApiError(400,'Enter a name with 1–24 characters.');return value.trim();}
 function codeOf(value:string){if(!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(value))throw new ApiError(400,'Enter the six-character room code.');return value;}
@@ -28,13 +28,23 @@ async function writeViews(db:any,room:any){
 }
 app.get('/rooms',async c=>{
  const uid=c.get('uid');
- const result=await pool.query(`SELECT code,game->'players'->0->>'name' AS host_name,status,expires_at,seats,host_id,join_requests FROM cards_rooms WHERE expires_at>now() ORDER BY (seats ? $1) DESC,(status='waiting') DESC,created_at DESC LIMIT 50`,[uid]);
+ const result=await pool.query(`SELECT code,game->'players'->0->>'name' AS host_name,status,expires_at,seats,host_id,join_requests FROM cards_rooms WHERE expires_at>now() AND closed_at IS NULL ORDER BY (seats ? $1) DESC,(status='waiting') DESC,created_at DESC LIMIT 50`,[uid]);
  return c.json({rooms:result.rows.map(r=>({code:r.code,hostName:r.host_name,status:r.status,expiresAt:r.expires_at,playerCount:r.seats.length,joinedCount:r.seats.filter(Boolean).length,isMember:r.seats.includes(uid),isHost:r.host_id===uid,requestStatus:r.join_requests.find((e:any)=>e.userId===uid)?.status||'none'}))});
 });
-app.post('/rooms',async c=>{const input=await body(c),name=nameOf(input.name),playerCount=input.playerCount??2;if(![2,3,4].includes(playerCount))throw new ApiError(400,'Choose 2, 3 or 4 players.');const uid=c.get('uid'),db=await pool.connect();try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[uid]);await db.query('DELETE FROM cards_rooms WHERE expires_at<now()');await db.query('DELETE FROM cards_limits WHERE expires_at<now()');const count=await db.query('SELECT count(*) FROM cards_rooms WHERE host_id=$1',[uid]);if(Number(count.rows[0].count)>=5)throw new ApiError(429,'You have five active rooms. Reuse one or try again tomorrow.');let code='';const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';for(let i=0;i<6;i++)code+=alphabet[randomInt(alphabet.length)];const game=deal(Array.from({length:playerCount},(_,i)=>i?`Open seat ${i+1}`:name)),seats=Array(playerCount).fill(null);seats[0]=uid;const result=await db.query('INSERT INTO cards_rooms(id,code,host_id,game,message,seats,rematch) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[randomUUID(),code,uid,game,'Copy the invite and send it to your friends.',JSON.stringify(seats),JSON.stringify(Array(playerCount).fill(false))]);const room=result.rows[0];await writeViews(db,room);await db.query('COMMIT');return c.json({view:viewFor(room,0)},201);}catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}});
+app.post('/rooms',async c=>{const input=await body(c),name=nameOf(input.name),playerCount=input.playerCount??2;if(![2,3,4].includes(playerCount))throw new ApiError(400,'Choose 2, 3 or 4 players.');const uid=c.get('uid'),db=await pool.connect();try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[uid]);await db.query('DELETE FROM cards_rooms WHERE expires_at<now()');await db.query('DELETE FROM cards_limits WHERE expires_at<now()');const count=await db.query('SELECT count(*) FROM cards_rooms WHERE host_id=$1 AND closed_at IS NULL',[uid]);if(Number(count.rows[0].count)>=5)throw new ApiError(429,'You have five open rooms. Close one of your rooms in Existing rooms to create a new table.');let code='';const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';for(let i=0;i<6;i++)code+=alphabet[randomInt(alphabet.length)];const game=deal(Array.from({length:playerCount},(_,i)=>i?`Open seat ${i+1}`:name)),seats=Array(playerCount).fill(null);seats[0]=uid;const result=await db.query('INSERT INTO cards_rooms(id,code,host_id,game,message,seats,rematch) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[randomUUID(),code,uid,game,'Copy the invite and send it to your friends.',JSON.stringify(seats),JSON.stringify(Array(playerCount).fill(false))]);const room=result.rows[0];await writeViews(db,room);await db.query('COMMIT');return c.json({view:viewFor(room,0)},201);}catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}});
 async function roomAction(c:any,action:string){
  const code=codeOf(c.req.param('code')),uid=c.get('uid'),input=['get','admission'].includes(action)?{}:await body(c),db=await pool.connect();
  try{await db.query('BEGIN');const result=await db.query('SELECT * FROM cards_rooms WHERE code=$1 AND expires_at>now() FOR UPDATE',[code]);if(!result.rows.length)throw new ApiError(404,'Room not found or expired. Check the code or create a new room.');const room=result.rows[0];if(!room.seats?.length)room.seats=[room.host_id,room.guest_id];if(room.seats.length===2&&!room.seats[1]&&room.guest_id)room.seats[1]=room.guest_id;let seat=room.seats.indexOf(uid);let changed=false,replayed=false;
+ if(action==='close'){
+  if(uid!==room.host_id)throw new ApiError(403,'Only the host can close this room.');
+  if(!room.closed_at){room.closed_at=new Date();room.revision++;await db.query('UPDATE cards_rooms SET closed_at=$1,revision=$2 WHERE id=$3',[room.closed_at,room.revision,room.id]);await writeViews(db,room);}
+  await db.query('COMMIT');return c.json({closed:true,code});
+ }
+ if(room.closed_at){
+  if(seat<0)throw new ApiError(410,'The host closed this room.');
+  if(action!=='get')throw new ApiError(410,'The host closed this room.');
+  await db.query('COMMIT');return c.json({view:viewFor(room,seat)});
+ }
  room.join_requests ||= [];
  if(action==='join'&&seat<0){changed=requestSeat(room,uid,nameOf(input.name));}
  if(action==='decide'){changed=decideSeat(room,uid,input.requestId,input.decision);}
@@ -74,6 +84,6 @@ async function roomAction(c:any,action:string){
 }
 app.get('/rooms/:code',c=>roomAction(c,'get'));
 app.get('/rooms/:code/admission',c=>roomAction(c,'admission'));
-for(const action of ['join','action','live','decide'])app.post(`/rooms/:code/${action}`,c=>roomAction(c,action));
+for(const action of ['join','action','live','decide','close'])app.post(`/rooms/:code/${action}`,c=>roomAction(c,action));
 app.notFound(c=>c.json({error:'Route not found.'},404));
 export default app;

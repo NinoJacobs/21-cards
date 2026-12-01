@@ -1,5 +1,6 @@
 // Only this projection may cross the API / realtime boundary.
 export function viewFor(room, seat) {
+  if(room.closed_at)return {code:room.code,seat,revision:room.revision,status:'closed',message:'The host closed this room.'};
   const game=room.game;
   return {
     isHost:seat===0,joinRequests:seat===0?(room.join_requests||[]).filter(r=>r.status==='pending').map(r=>({id:r.id,name:r.name,createdAt:r.createdAt})):[],
