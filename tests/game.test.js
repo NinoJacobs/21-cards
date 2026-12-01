@@ -26,10 +26,10 @@ test('each of four middle slots enforces Ace through Queen without suit restrict
  }
  assert.equal(t.reserve.length,48);assert.equal(new Set(t.reserve.map(c=>c.id)).size,48);
 });
-test('Kings and Jokers may represent Ace through Jack, but only a natural Queen closes',()=>{
- for(let value=0;value<12;value++)for(const wild of ['K','JOKER']){const pile=Array.from({length:value},(_,i)=>card('A',String(i)));assert.equal(canPlace(card(wild),pile),value<11);}
- const t=fixture();t.players[0].hand=[card('K'),card('JOKER'),card('Q')];
- placeOnTable(t,0,'K',0);placeOnTable(t,0,'JOKER',0);assert.equal(t.tablePiles[0].length,2);
+test('Kings and Jokers may replace 2 through Jack; only real Aces start and real Queens close',()=>{
+ for(let value=0;value<12;value++)for(const wild of ['K','JOKER']){const pile=Array.from({length:value},(_,i)=>card('A',String(i)));assert.equal(canPlace(card(wild),pile),value>0&&value<11);}
+ const t=fixture();t.players[0].hand=[card('A'),card('K'),card('JOKER'),card('Q')];
+ placeOnTable(t,0,'A',0);placeOnTable(t,0,'K',0);placeOnTable(t,0,'JOKER',0);assert.equal(t.tablePiles[0].length,3);
  t.tablePiles[0]=Array.from({length:11},(_,i)=>card('A',`old-${i}`));t.players[0].hand=[card('K'),card('JOKER'),card('Q')];
  const before=JSON.stringify(t);for(const wild of ['K','JOKER'])assert.throws(()=>placeOnTable(t,0,wild,0),/real Queen/);assert.equal(JSON.stringify(t),before);
  const result=placeOnTable(t,0,'Q',0);assert.equal(result.completed,true);assert.equal(t.reserve.length,12);assert.equal(t.tablePiles[0].length,0);
@@ -93,4 +93,17 @@ test('manual draws are one card each, blocked out of turn or outside a refill ph
 test('an ordinary mid-turn play does not permit topping up a non-empty hand',()=>{
  const t=fixture();t.players[0].hand=[card('A'),card('2')];t.reserve=[card('9')];placeOnTable(t,0,'A',0);
  assert.equal(t.drawPending||0,0);assert.throws(()=>drawCard(t,0));assert.equal(t.reserve.length,1);assert.equal(t.players[0].hand.length,1);
+});
+
+
+test('wilds cannot start piles from any source and rejected plays leave state unchanged',()=>{
+ for(const rank of ['K','JOKER'])for(const source of [{type:'hand'},{type:'side'},{type:'discard',pileIndex:2}]){
+  const t=fixture(),p=t.players[0],wild=card(rank);
+  p.hand=[card('9','filler')];
+  if(source.type==='hand')p.hand.push(wild);else if(source.type==='side')p.pile.push(wild);else p.discards[2].push(wild);
+  const before=JSON.stringify(t);
+  assert.throws(()=>placeOnTable(t,0,wild.id,0,source),/real Ace/);
+  assert.equal(JSON.stringify(t),before);
+  assert(canPlace(card('A'),[]));
+ }
 });

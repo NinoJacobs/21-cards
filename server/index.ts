@@ -16,7 +16,7 @@ app.use('*',async(c,next)=>{const origin=c.req.header('Origin');if(origin&&!orig
 app.use('*',cors({origin:origins,allowHeaders:['Content-Type','Authorization'],allowMethods:['GET','POST','OPTIONS'],maxAge:3600}));
 app.use('*',bodyLimit({maxSize:4096,onError:c=>c.json({error:'Request too large.'},413)}));
 app.onError((error,c)=>{if(error instanceof ApiError||error instanceof AdmissionError)return c.json({error:error.message},error.status as any);console.error('Cards API failure',error.name);return c.json({error:'The game server is temporarily unavailable. Please try again.'},503);});
-app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4],protocol:3}));
+app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4],protocol:4}));
 async function body(c:any){try{const data=await c.req.json();if(!data||typeof data!=='object'||Array.isArray(data))throw Error();return data;}catch{throw new ApiError(400,'Send a valid JSON object.');}}
 function nameOf(value:unknown){if(typeof value!=='string'||!value.trim()||value.trim().length>24)throw new ApiError(400,'Enter a name with 1–24 characters.');return value.trim();}
 function codeOf(value:string){if(!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(value))throw new ApiError(400,'Enter the six-character room code.');return value;}

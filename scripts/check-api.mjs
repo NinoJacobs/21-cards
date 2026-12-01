@@ -13,7 +13,7 @@ privacy(host);privacy(guest);assert.equal(new Set([...host.players[0].hand,...gu
 const action=(view,payload)=>({...payload,revision:view.revision,actionId:randomUUID()});
 assert.equal((await call(path+'/action',b,action(guest,{action:'discard',cardId:guest.players[1].hand[0].id,slotIndex:0}))).status,403);
 assert.equal((await call(path+'/action',a,action(host,{action:'play',cardId:guest.players[1].hand[0].id,slotIndex:0,source:{type:'hand'}}))).status,400);
-const invalid=host.players[0].hand.find(c=>!['A','K','JOKER'].includes(c.rank));if(invalid)assert.equal((await call(path+'/action',a,action(host,{action:'play',cardId:invalid.id,slotIndex:0,source:{type:'hand'}}))).status,400);
+const invalid=host.players[0].hand.find(c=>c.rank!=='A');if(invalid)assert.equal((await call(path+'/action',a,action(host,{action:'play',cardId:invalid.id,slotIndex:0,source:{type:'hand'}}))).status,400);
 const payload=action(host,{action:'discard',cardId:host.players[0].hand[0].id,slotIndex:0});const duplicate=await Promise.all([call(path+'/action',a,payload),call(path+'/action',a,payload)]);duplicate.forEach(r=>assert.equal(r.status,200));assert.equal(duplicate.filter(r=>r.replayed).length,1);
 host=(await call(path,a)).view;assert.equal(host.turn,1);assert.equal(host.players[0].hand.length,4);assert.equal(host.players[0].discardCounts[0],1);privacy(host);
 assert.equal((await call(path+'/action',b,{action:'discard',cardId:guest.players[1].hand[0].id,slotIndex:0,revision:guest.revision,actionId:randomUUID()})).status,409);

@@ -13,7 +13,7 @@ The host starts. Only the current player can select and move cards. Play as many
 - Two 54-card packs: 108 cards, including four Jokers.
 - Each player gets a 16-card side deck, top card visible, and five hand cards. The draw deck starts with 66 cards for two players, 45 for three, or 24 for four. Each player has four personal discard piles.
 - Four middle slots build Ace, 2–10, Jack, Queen. Suits do not matter.
-- Kings and Jokers can represent Ace through Jack. Only a natural Queen can close a pile.
+- Kings and Jokers can represent 2 through Jack. Every pile must start with a real Ace and close with a real Queen.
 - A completed pile’s 12 physical cards are shuffled into the remaining draw deck and its slot resets to Ace.
 - Legal sources are hand cards, the side-deck top and your own discard-pile tops. Covered cards cannot be played. Use **View discards** beside your hand to inspect every card in your own four discard piles, newest first; only the top remains playable.
 - Discard a hand card to end the turn. The incoming player must tap the shared draw deck once per card to get back to five. If you play your entire hand, refill the same way and continue. Refills never happen automatically. Drawing is required before the next play or discard, and cannot be used to top up a non-empty hand in the middle of a turn.

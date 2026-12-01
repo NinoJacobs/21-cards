@@ -28,3 +28,5 @@ Views include a bounded `events` list of committed card movements, identified by
 The movement journal retains public middle plays for delivery of batched moves. When another card covers a discarded card, its face is removed from opponents’ event projections too; delayed clients can animate a card back for that older event. Draw identities remain private.
 
 The host view alone includes `joinRequests` (pending request ID, display name and creation time). Other members receive an empty list. Requests are bounded to 40 per room. Existing occupied seats are preserved. Admission polls use the same authenticated guest session, and refresh recovers a pending request.
+
+Kings and Jokers may replace only 2 through Jack. A natural Ace must start every middle pile and a natural Queen must close it; wilds are rejected at both ends for hand, side-deck and discard-pile sources.

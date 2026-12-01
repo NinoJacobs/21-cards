@@ -54,7 +54,7 @@ function checkSlot(index, label) {
 export function nextRank(pile) { return SEQUENCE[pile.length] || null; }
 export function canPlace(card, pile) {
   const expected = nextRank(pile);
-  return Boolean(card && expected && (card.rank === expected || (isWild(card) && expected !== 'Q')));
+  return Boolean(card && expected && (card.rank === expected || (isWild(card) && expected !== 'A' && expected !== 'Q')));
 }
 function advanceTurn(table) {
   table.turn = (table.turn + 1) % table.players.length;
@@ -106,7 +106,7 @@ export function placeOnTable(table, playerIndex, cardId, slotIndex, source = { t
     throw new Error('Only your hand cards and the top card of your own piles can be played.');
   }
   const card = cards[index], pile = table.tablePiles[slotIndex], expected = nextRank(pile);
-  if (!canPlace(card, pile)) throw new Error(expected === 'Q' ? 'This pile needs a real Queen. A King or Joker cannot close it.' : `This pile needs ${expected === 'A' ? 'an Ace' : expected}. Kings and Jokers can fill that rank.`);
+  if (!canPlace(card, pile)) throw new Error(expected === 'Q' ? 'This pile needs a real Queen. A King or Joker cannot close it.' : expected === 'A' ? 'Start this pile with a real Ace. A King or Joker cannot start it.' : `This pile needs ${expected}. Kings and Jokers can fill that rank.`);
   cards.splice(index, 1);
   pile.push(card);
   const completed = pile.length === 12;
