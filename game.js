@@ -34,7 +34,7 @@ export function deal(names, pick) {
   }));
   for (let round = 0; round < 16; round++) for (const player of players) player.pile.push(deck.pop());
   for (let round = 0; round < 5; round++) for (const player of players) player.hand.push(deck.pop());
-  return { players, reserve: deck, turn: 0, turnNumber: 1, tablePiles: Array.from({ length: 4 }, () => []), completed: 0, lastDraw: 0 };
+  return { players, reserve: deck, turn: 0, turnNumber: 1, tablePiles: Array.from({ length: 4 }, () => []), completed: 0, lastDraw: 0, drawPending: 0, events: [] };
 }
 
 export function sortHand(hand) {
@@ -56,20 +56,30 @@ export function canPlace(card, pile) {
   const expected = nextRank(pile);
   return Boolean(card && expected && (card.rank === expected || (isWild(card) && expected !== 'Q')));
 }
-export function refillHand(table, playerIndex) {
-  const hand = table.players[playerIndex].hand;
-  let drawn = 0;
-  while (hand.length < 5 && table.reserve.length) { hand.push(table.reserve.pop()); drawn++; }
-  return drawn;
-}
 function advanceTurn(table) {
   table.turn = (table.turn + 1) % table.players.length;
   table.turnNumber++;
-  table.lastDraw = refillHand(table, table.turn);
+  table.lastDraw = 0;
+  table.drawPending = Math.min(5 - table.players[table.turn].hand.length, table.reserve.length);
+}
+
+function requireReady(table) {
+  if ((table.drawPending || 0) > 0 && table.reserve.length) throw new Error('Tap the draw deck to finish drawing before playing or discarding.');
+}
+export function drawCard(table, playerIndex) {
+  const player = currentPlayer(table, playerIndex);
+  if (!table.reserve.length) throw new Error('The draw deck is empty.');
+  if (!(table.drawPending > 0) || player.hand.length >= 5) throw new Error('Draw only at turn start or when your hand is empty.');
+  const card = table.reserve.pop();
+  player.hand.push(card);
+  table.drawPending = Math.max(0, Math.min(table.drawPending - 1, 5 - player.hand.length, table.reserve.length));
+  table.lastDraw = (table.lastDraw || 0) + 1;
+  return card;
 }
 
 export function discardCard(table, playerIndex, cardId, pileIndex) {
   const player = currentPlayer(table, playerIndex);
+  requireReady(table);
   checkSlot(pileIndex, 'discard piles');
   const index = player.hand.findIndex(card => card.id === cardId);
   if (index < 0) throw new Error('Discard a card from your hand to end your turn.');
@@ -88,6 +98,7 @@ export function sourceCards(player, source = { type: 'hand' }) {
 
 export function placeOnTable(table, playerIndex, cardId, slotIndex, source = { type: 'hand' }) {
   const player = currentPlayer(table, playerIndex);
+  requireReady(table);
   checkSlot(slotIndex, 'table slots');
   const cards = sourceCards(player, source);
   const index = cards.findIndex(card => card.id === cardId);
@@ -104,9 +115,9 @@ export function placeOnTable(table, playerIndex, cardId, slotIndex, source = { t
     table.tablePiles[slotIndex] = [];
     table.completed++;
   }
-  // An empty hand refills so the player can continue and still discard to finish.
-  const drawn = player.hand.length === 0 ? refillHand(table, playerIndex) : 0;
-  return { card, rank: expected, completed, drawn };
+  // Refills are now a phase: the player must tap the deck for each card.
+  if (player.hand.length === 0) table.drawPending = Math.min(5, table.reserve.length);
+  return { card, rank: expected, completed, drawn: 0 };
 }
 
 // With no draw cards and no hand cards, discarding is physically impossible.

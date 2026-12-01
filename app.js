@@ -1,4 +1,5 @@
 import { sortHand, canPlace, nextRank, isWild, sourceCards } from './game.js';
+import {createCardMotion} from './motion.js';
 import {request,ensureSession,hasSession,resetSession,startLive,stopLive} from './network.js';
 
 const symbols = { spades: '♠', hearts: '♥', clubs: '♣', diamonds: '♦', joker: '✦' };
@@ -7,7 +8,8 @@ const escape = text => String(text).replace(/[&<>"']/g, char => ({'&':'&amp;', '
 let names = [], connection = 'Connecting', pending = false;
 let active = 0, table, sorted = false, feedback = '';
 const selected = new Map();
-let inspectedPile = 0;
+let inspectedPile = 0, skipMotionOnce = false;
+const motion=createCardMotion({face,seat:()=>active,onBusy:()=>{if(table)renderAll();}});
 
 function cardLabel(card) {
   if (!card) return 'empty';
@@ -42,6 +44,7 @@ function renderAll() {
   $('#reserve-total').textContent = table.reserve.length;
   renderShared(); renderPlayer(); renderRoom();
   if ($('#discard-dialog').open) renderDiscardInspector();
+  motion.refreshMasks();
 }
 function chooseCard(id, source) {
   if (!canAct()) return;
@@ -67,13 +70,16 @@ function renderShared() {
     return `<article class="public-player position-${positions[index]} ${index === active ? 'current-view' : ''} ${index === table.turn ? 'taking-turn' : ''}" data-player="${index}" aria-label="${escape(player.name)}’s public piles"><div class="public-player-heading"><h3><span>${String(index + 1).padStart(2, '0')}</span>${escape(player.name)}</h3><small>${index === table.turn ? 'CURRENT TURN' : `${player.handCount} IN HAND`}</small></div><div class="public-piles"><div class="public-stock"><span class="public-pile-label">SIDE DECK</span><button class="public-stock-card source-card ${isSelected(top, {type:'side'}) && onTurn ? 'source-selected' : ''}" data-side="${index}" ${onTurn && top ? '' : 'disabled'} aria-pressed="${onTurn && isSelected(top, {type:'side'})}" aria-label="${escape(player.name)}’s side deck: ${player.pileCount} cards${top ? `, top ${cardLabel(top)}, ${Math.max(0,player.pileCount - 1)} face down${onTurn ? '. Select top card to play' : ''}` : ', empty'}">${top ? `${face(top, 'compact')}<span class="public-count">${player.pileCount}</span>` : '<span class="empty-slot">EMPTY</span>'}</button></div>${player.discards.map((pile, pileIndex) => {
       const card = pile.at(-1), enabled = discardTarget || (onTurn && card);
       return `<div class="public-discard"><span class="public-pile-label">PILE ${pileIndex + 1}</span><button class="discard-slot ${discardTarget ? 'can-discard' : ''} ${pile.length ? 'has-cards' : ''} ${onTurn && isSelected(card, {type:'discard'}) ? 'source-selected' : ''}" data-discard-player="${index}" data-discard-pile="${pileIndex}" aria-label="${escape(player.name)}’s discard pile ${pileIndex + 1}: ${card ? `${player.discardCounts[pileIndex]} cards, top ${cardLabel(card)}` : 'empty'}${discardTarget ? '. Discard selected hand card and end turn' : onTurn && card ? '. Select top card to play' : ''}" ${enabled ? '' : 'disabled'}>${card ? `${face(card, 'compact')}<span class="public-count">${player.discardCounts[pileIndex]}</span>` : '<span class="empty-slot"><span>+</span>EMPTY</span>'}</button></div>`;
-    }).join('')}</div></article>`;
+    }).join('')}</div><div class="public-hand" data-hand-anchor="${index}" aria-label="${player.handCount} cards in ${escape(player.name)}’s hand"><span>${Array.from({length:Math.min(5,player.handCount)},()=>'<i class="mini-card-back"></i>').join('')}</span><small>${player.handCount} IN HAND</small></div></article>`;
   }).join('');
-  const middle = `<section class="table-center" aria-label="Four shared table slots"><div class="center-label"><span>21</span><h3>ACE TO QUEEN</h3><p>${table.completed} ${table.completed === 1 ? 'pack' : 'packs'} completed · recycled</p></div><div class="table-slots">${table.tablePiles.map((pile, index) => {
+  const drawAllowed=canInteract()&&table.drawPending>0&&table.reserve.length;
+  const drawHelp=table.status==='waiting'?'Play starts when all seats are filled.':active!==table.turn?(table.drawPending?`${escape(current.name)} is drawing`:'Draw on your turn'):table.drawPending?`Tap to draw ${table.drawPending} more ${table.drawPending===1?'card':'cards'}`:table.reserve.length?'Draw at turn start or when your hand is empty.':'Draw deck empty · completed packs return here.';
+  const middle = `<section class="table-center" aria-label="Four shared table slots"><div class="center-heading"><div class="center-label"><span>21</span><h3>ACE TO QUEEN</h3><p>${table.completed} ${table.completed === 1 ? 'pack' : 'packs'} completed · recycled</p></div><button id="draw-deck" class="draw-deck ${drawAllowed?'draw-ready':''} ${table.reserve.length?'':'deck-empty'}" ${drawAllowed?'':'disabled'} aria-label="Draw one card. ${table.reserve.length} cards in draw deck. ${table.drawPending||0} left to draw."><span class="deck-card"><span>21</span><small>♠</small></span><b>${table.reserve.length}</b><span class="draw-caption">${drawAllowed?'DRAW 1':'DRAW DECK'}</span></button></div><p class="draw-help">${drawHelp}</p><div class="table-slots">${table.tablePiles.map((pile, index) => {
     const legal = canAct() && choice && canPlace(choice.card, pile), rank = nextRank(pile), top = pile.at(-1);
     return `<div><span class="public-pile-label">${index + 1} · NEEDS ${rank}</span><button class="table-slot ${pile.length ? 'has-cards' : ''} ${legal ? 'legal-slot' : ''}" data-table-slot="${index}" data-needs="${rank}" ${legal ? '' : 'disabled'} aria-label="Table slot ${index + 1}: ${pile.length ? `${pile.length} cards, top ${cardLabel(top)}${isWild(top) ? ` as ${rankLabel(['A','2','3','4','5','6','7','8','9','10','J'][pile.length-1])}` : ''}` : 'empty'}. Needs ${rank === 'Q' ? 'a real Queen' : rankLabel(rank)}${legal ? '. Place selected card' : ''}">${top ? `${face(top, 'compact')}${isWild(top) ? `<span class="wild-as">AS ${pile.length === 1 ? 'A' : pile.length === 11 ? 'J' : pile.length}</span>` : ''}<span class="public-count">${pile.length}</span>` : '<span class="empty-slot"><span>A</span>START WITH ACE</span>'}</button></div>`;
   }).join('')}</div></section>`;
   $('#shared-players').innerHTML = players + middle + (table.players.length === 3 ? '<div class="empty-seat position-east"><span>♧</span><p>Pull up a chair.</p><small>Fourth seat open</small></div>' : '');
+  $('#draw-deck').addEventListener('click',drawOne);
   $('#shared-players').querySelectorAll('[data-side]').forEach(button => button.addEventListener('click', () => {
     if (Number(button.dataset.side) === active && canAct()) chooseCard(table.players[active].pile.at(-1).id, { type: 'side' });
   }));
@@ -97,10 +103,11 @@ function renderPlayer() {
   const hand = sorted ? sortHand(player.hand) : player.hand;
   const noPlay = onTurn && !hasLegalPlay(player);
   const legalCount = choice ? table.tablePiles.filter(p => canPlace(choice.card, p)).length : 0;
-  const caption = choice ? `${cardLabel(choice.card)} · ${sourceLabel(choice.source)} selected` : table.status === 'waiting' ? 'Waiting for all players to join.' : pending ? 'Confirming your move…' : !['Live','Syncing'].includes(connection) ? 'Reconnecting to the table…' : !onTurn ? `Waiting for ${table.players[table.turn].name} to finish their turn.` : noPlay ? 'No legal plays. Discard a hand card to end your turn.' : 'Select a hand card or the top of your own piles.';
+  const caption = choice ? `${cardLabel(choice.card)} · ${sourceLabel(choice.source)} selected` : table.status === 'waiting' ? 'Waiting for all players to join.' : table.drawPending&&active===table.turn ? `Tap the draw deck to pick up ${table.drawPending} ${table.drawPending===1?'card':'cards'}.` : pending ? 'Confirming your move…' : !['Live','Syncing'].includes(connection) ? 'Reconnecting to the table…' : !onTurn ? `Waiting for ${table.players[table.turn].name} to finish their turn.` : noPlay ? 'No legal plays. Discard a hand card to end your turn.' : 'Select a hand card or the top of your own piles.';
   $('#player-table').setAttribute('aria-label', 'Your private hand');
-  $('#player-table').innerHTML = `<div class="hand-zone"><div class="zone-heading"><h2>Your private hand <span class="hand-size">${player.hand.length} cards</span></h2><div class="hand-tools"><button id="view-discards" class="sort-button">View discards</button><button id="sort-hand" class="sort-button" aria-pressed="${sorted}">${sorted ? '↶ Dealt order' : '↕ Sort hand'}</button></div></div><div class="hand" aria-label="${player.hand.length} face-up hand cards">${hand.length ? hand.map((card, index) => `<button class="hand-card ${choice?.id === card.id ? 'selected' : ''}" style="--i:${index}" data-card="${card.id}" ${onTurn ? '' : 'disabled'} aria-label="${cardLabel(card)}" aria-pressed="${choice?.id === card.id}">${face(card)}<span class="card-selection" aria-hidden="true">✓</span></button>`).join('') : '<p class="empty-hand">Hand and draw deck empty. Play a visible pile card, or end your turn below.</p>'}</div><div class="hand-caption"><span>${escape(caption)}</span><small>${choice ? legalCount ? `${legalCount} legal table ${legalCount === 1 ? 'slot' : 'slots'} highlighted` : 'No legal slot · choose another card or discard' : onTurn ? 'Kings & Jokers are wild · a real Queen closes' : 'View only until this player’s turn'}</small></div><p class="move-feedback" role="status">${escape(feedback)}</p><div id="discard-controls" class="discard-controls"></div><p class="discard-hint">Refill to 5 at turn start. An empty hand refills during your turn. Play as many cards as you can; discard to finish.</p></div>`;
+  $('#player-table').innerHTML = `<div class="hand-zone"><div class="zone-heading"><h2>Your private hand <span class="hand-size">${player.hand.length} cards</span></h2><div class="hand-tools"><button id="view-discards" class="sort-button">View discards</button><button id="sort-hand" class="sort-button" aria-pressed="${sorted}">${sorted ? '↶ Dealt order' : '↕ Sort hand'}</button></div></div>${table.drawPending&&active===table.turn?`<button id="draw-near-hand" class="draw-near-hand" ${canInteract()?'':'disabled'}><span class="pickup-icon" aria-hidden="true">♠</span><span>Draw 1 card from deck<small>${table.drawPending} ${table.drawPending===1?'card':'cards'} left to pick up</small></span><b>↓</b></button>`:''}<div class="hand" aria-label="${player.hand.length} face-up hand cards">${hand.length ? hand.map((card, index) => `<button class="hand-card ${choice?.id === card.id ? 'selected' : ''}" style="--i:${index}" data-card="${card.id}" ${onTurn ? '' : 'disabled'} aria-label="${cardLabel(card)}" aria-pressed="${choice?.id === card.id}">${face(card)}<span class="card-selection" aria-hidden="true">✓</span></button>`).join('') : `<p class="empty-hand">${table.drawPending?'Your hand is empty. Tap the draw deck to pick up your cards.':'Hand and draw deck empty. Play a visible pile card, or end your turn below.'}</p>`}</div><div class="hand-caption"><span>${escape(caption)}</span><small>${choice ? legalCount ? `${legalCount} legal table ${legalCount === 1 ? 'slot' : 'slots'} highlighted` : 'No legal slot · choose another card or discard' : onTurn ? 'Kings & Jokers are wild · a real Queen closes' : 'View only until this player’s turn'}</small></div><p class="move-feedback" role="status">${escape(feedback)}</p><div id="discard-controls" class="discard-controls"></div><p class="discard-hint">Tap the deck to draw one card at a time when refilling. Play as many cards as you can; discard to finish.</p></div>`;
   renderDiscardControls();
+  $('#draw-near-hand')?.addEventListener('click',drawOne);
   $('#view-discards').addEventListener('click', openDiscardInspector);
   $('#sort-hand').addEventListener('click', () => { sorted = !sorted; renderPlayer(); $('#sort-hand').focus(); });
   $('#player-table').querySelectorAll('.hand-card').forEach(button => button.addEventListener('click', () => {
@@ -133,7 +140,9 @@ function renderDiscardInspector() {
 $('#discard-close').addEventListener('click',()=>$('#discard-dialog').close());
 $('#discard-dialog').addEventListener('close',()=>$('#view-discards')?.focus({preventScroll:true}));
 
-function canAct(){return Boolean(table && !pending && table.status==='playing' && active===table.turn && ['Live','Syncing'].includes(connection));}
+function canInteract(){return Boolean(table && !pending && !motion.busy && table.status==='playing' && active===table.turn && ['Live','Syncing'].includes(connection));}
+function canAct(){return canInteract()&&!(table.drawPending>0);}
+function drawOne(){if(canInteract()&&table.drawPending>0&&table.reserve.length)sendAction({action:'draw'});}
 function renderRoom(){
  $('#room-label').textContent=table.code;
  $('#round-label').textContent=`DEAL ${table.round}`;
@@ -144,12 +153,17 @@ function renderRoom(){
  $('#room-notice').textContent=table.status==='waiting'?'Send the invite to your friends. Play starts when all seats are filled.':other&&!mine?'A player requested a new deal. Everyone must accept to reset together.':mine?'Waiting for all players to accept a new deal.':'';
 }
 function applyView(view){
- if(table && (view.code!==table.code || view.revision<=table.revision))return;
+ if(table&&(view.code!==table.code||view.revision<table.revision))return;
+ if(table&&view.revision===table.revision){if(skipMotionOnce){motion.baseline(view.events||[]);skipMotionOnce=false;}return;}
+ const baseline=!table||view.round!==table.round||document.hidden||skipMotionOnce;
+ const events=view.events||[],origins=baseline?new Map():motion.capture(events);
+ if(baseline){motion.baseline(events);skipMotionOnce=false;}
  if(table&&view.round!==table.round)selected.clear();
  table={...view,reserve:{length:view.reserveCount}};active=view.seat;names=view.players.map(p=>p.name);
  const chosen=selected.get(active);if(chosen&&!sourceCards(table.players[active],chosen.source).some(c=>c.id===chosen.id))selected.delete(active);
  feedback=view.message||'';
  renderAll();
+ if(!baseline)motion.enqueue(events,origins,view.players);
 }
 function placeDiscard(slotIndex){const choice=selection();if(!canAct()||choice?.source.type!=='hand')return;sendAction({action:'discard',cardId:choice.id,slotIndex});}
 function playToTable(slotIndex){const choice=selection();if(!canAct()||!choice||!canPlace(choice.card,table.tablePiles[slotIndex]))return;sendAction({action:'play',cardId:choice.id,source:choice.source,slotIndex});}
@@ -163,13 +177,13 @@ async function sendAction(payload){
 }
 function codeFromLink(){return location.hash.slice(1).split('/')[0].toUpperCase();}
 function showLobby(message=''){
- stopLive();$('#discard-dialog').close();table=undefined;selected.clear();pending=false;
+ stopLive();motion.baseline([]);$('#discard-dialog').close();table=undefined;selected.clear();pending=false;
  document.body.classList.remove('in-room');$('#lobby').hidden=false;$('#game-view').hidden=true;
  $('#room-code').value=codeFromLink();$('#lobby-error').textContent=message;
  $('#connection').innerHTML='<span></span> ONLINE TABLE';
 }
 function enterRoom(view){
- table=undefined;connection='Syncing';selected.clear();
+ table=undefined;motion.baseline([]);skipMotionOnce=false;connection='Syncing';selected.clear();
  $('#lobby').hidden=true;$('#game-view').hidden=false;document.body.classList.add('in-room');
  history.replaceState(null,'',`#${view.code}`);applyView(view);connectRoom();
 }
@@ -202,8 +216,9 @@ $('#copy-invite').addEventListener('click',async()=>{try{await navigator.clipboa
 $('#leave-room').addEventListener('click',()=>{history.replaceState(null,'',location.pathname);showLobby();});
 for(const button of [$('#help-open'),$('#help-footer')])button.addEventListener('click',()=>$('#help-dialog').showModal());
 $('.close-dialog').addEventListener('click',()=>$('#help-dialog').close());
-window.addEventListener('online',()=>{if(table)connectRoom();});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&table)connectRoom();});
+window.addEventListener('online',()=>{if(table){skipMotionOnce=true;motion.cancel();connectRoom();}});
+document.addEventListener('visibilitychange',()=>{if(table){skipMotionOnce=true;motion.cancel();if(!document.hidden)connectRoom();}});
+window.addEventListener('resize',()=>motion.cancel());
 window.addEventListener('hashchange',()=>{showLobby();restoreRoom();});
 window.addEventListener('beforeunload',stopLive);
 showLobby();restoreRoom();

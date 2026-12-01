@@ -16,7 +16,7 @@ The host starts. Only the current player can select and move cards. Play as many
 - Kings and Jokers can represent Ace through Jack. Only a natural Queen can close a pile.
 - A completed pile’s 12 physical cards are shuffled into the remaining draw deck and its slot resets to Ace.
 - Legal sources are hand cards, the side-deck top and your own discard-pile tops. Covered cards cannot be played. Use **View discards** beside your hand to inspect every card in your own four discard piles, newest first; only the top remains playable.
-- Discard a hand card to end the turn. The incoming player draws back to five. If you play your entire hand, draw up to five more and continue.
+- Discard a hand card to end the turn. The incoming player must tap the shared draw deck once per card to get back to five. If you play your entire hand, refill the same way and continue. Refills never happen automatically. Drawing is required before the next play or discard, and cannot be used to top up a non-empty hand in the middle of a turn.
 - If the draw deck is short, draw only what is available. With both hand and draw deck empty, an explicit end-turn action prevents the table getting stuck.
 
 Scoring and a win condition have not been defined yet.
@@ -25,7 +25,7 @@ Scoring and a win condition have not been defined yet.
 
 The API owns dealing, shuffle randomness, card transfers, rank rules, turns and draws. Browser requests provide card IDs and intended actions; they cannot submit game state. Database row locks serialize moves. A revision guards stale actions and UUID idempotency keys prevent repeated requests duplicating a move. All state changes and all seated players’ view rows commit together.
 
-`cards_rooms` stores full state and is never subscribed to by browsers. `cards_views` contains a separate redacted snapshot per player: their own hand and full discard piles, public tops, counts and public middle stacks. Covered side-deck cards, the opponent’s covered discard cards and the opponent’s hand are omitted before data reaches the API or realtime boundary. Authenticated sealed queries filter the redacted table by both verified user and room code. A six-second snapshot refresh covers socket interruptions; the connection indicator distinguishes Live, Syncing and Offline.
+`cards_rooms` stores full state and is never subscribed to by browsers. `cards_views` contains a separate redacted snapshot per player: their own hand and full discard piles, public tops, counts and public middle stacks. Covered side-deck cards, the opponent’s covered discard cards, and the opponent’s hand are omitted before data reaches the API or realtime boundary. Authenticated sealed queries filter the redacted table by both verified user and room code. A six-second snapshot refresh covers socket interruptions; the connection indicator distinguishes Live, Syncing and Offline.
 
 The card game uses its own `cards_*` tables, anonymous Better Auth models and Function slug `cards`. It shares the existing Neon project with X O without modifying X O’s tables or API. No server secrets are bundled into the frontend. Browser storage contains only this game’s guest token and display name; sealed live queries stay in memory.
 
@@ -58,3 +58,8 @@ The API check creates temporary guest sessions and rooms. Rule tests cover 108-c
 The contract is in `api/CONTRACT.md`. `game.js` is the server-used rule engine and shared rule display helpers; `server/views.js` is the privacy boundary. `network.js` manages sessions, subscriptions and recovery. `app.js` renders the responsive multiplayer table.
 
 Existing two-player rooms are preserved by the additive seat migration in `migrations/002-room-seats.sql`. New rooms can choose 2–4 seats; capacity cannot change after dealing.
+
+
+## Shared card motion
+
+Every committed play, discard or one-card draw adds a server-issued movement UUID to a bounded event journal. Each player receives public moves and only their own drawn card faces. Covered opponent discard faces are redacted from older events too, so a delayed old discard may animate as a card back. Other draws animate card backs. Browser animation queues deduplicate API and realtime delivery, track the right source/target for each seat, and baseline existing events on entry, foreground recovery and new deals. Motion never performs game mutations; the server has already committed each accepted action. Rejected/replayed requests cannot create duplicate movements. Reduced-motion preferences skip flying cards.

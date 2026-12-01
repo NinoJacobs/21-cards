@@ -4,6 +4,10 @@ export function viewFor(room, seat) {
   return {
     code:room.code,seat,playerCount:game.players.length,joinedCount:room.seats?.filter(Boolean).length??(room.status==='playing'?game.players.length:1),status:room.status,revision:room.revision,round:room.round,
     expiresAt:new Date(room.expires_at).toISOString(),rematch:room.rematch,
+    drawPending:game.drawPending||0,events:(game.events||[]).map(event=>{
+      const showCard=event.actor===seat||event.kind==='play'||(event.kind==='discard'&&game.players[event.actor]?.discards[event.slotIndex]?.at(-1)?.id===event.card?.id);
+      return {id:event.id,kind:event.kind,actor:event.actor,source:event.source,slotIndex:event.slotIndex,rank:event.rank,completed:event.completed,count:event.count,at:event.at,...(showCard?{card:event.card}:{})};
+    }),
     turn:game.turn,turnNumber:game.turnNumber,completed:game.completed,lastDraw:game.lastDraw,
     reserveCount:game.reserve.length,tablePiles:game.tablePiles,message:room.message,
     players:game.players.map((player,index)=>({

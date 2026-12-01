@@ -5,7 +5,7 @@ import {randomInt,randomUUID} from 'node:crypto';
 import {attachDatabasePool} from '@neon/functions';
 import {createRealtime,rawSql} from '@neon/realtime/server';
 import {authFor,pool,origins} from './auth.js';
-import {deal,discardCard,placeOnTable,passEmptyHand} from '../game.js';
+import {deal,discardCard,placeOnTable,passEmptyHand,drawCard} from '../game.js';
 import {viewFor} from './views.js';
 attachDatabasePool(pool);
 const live=createRealtime({secret:process.env.LIVE_SECRET||process.env.NEON_REALTIME_SECRET!,db:'neondb'});
@@ -15,7 +15,7 @@ app.use('*',async(c,next)=>{const origin=c.req.header('Origin');if(origin&&!orig
 app.use('*',cors({origin:origins,allowHeaders:['Content-Type','Authorization'],allowMethods:['GET','POST','OPTIONS'],maxAge:3600}));
 app.use('*',bodyLimit({maxSize:4096,onError:c=>c.json({error:'Request too large.'},413)}));
 app.onError((error,c)=>{if(error instanceof ApiError)return c.json({error:error.message},error.status as any);console.error('Cards API failure',error.name);return c.json({error:'The game server is temporarily unavailable. Please try again.'},503);});
-app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4]}));
+app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4],protocol:2}));
 async function body(c:any){try{const data=await c.req.json();if(!data||typeof data!=='object'||Array.isArray(data))throw Error();return data;}catch{throw new ApiError(400,'Send a valid JSON object.');}}
 function nameOf(value:unknown){if(typeof value!=='string'||!value.trim()||value.trim().length>24)throw new ApiError(400,'Enter a name with 1–24 characters.');return value.trim();}
 function codeOf(value:string){if(!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(value))throw new ApiError(400,'Enter the six-character room code.');return value;}
@@ -45,13 +45,15 @@ async function roomAction(c:any,action:string){
    }else{
     if(game.turn!==seat)throw new ApiError(403,'It is the other player’s turn.');
     try{
+     let movement:any;
      if(input.action==='play'){
       if(!input.source||!['hand','side','discard'].includes(input.source.type))throw new ApiError(400,'Choose a valid card source.');
-      const played=placeOnTable(game,seat,input.cardId,input.slotIndex,input.source);room.message=played.completed?'Queen closes the pack! All 12 cards were shuffled into the draw deck.':`${player.name} played ${played.card.rank==='JOKER'?'a Joker':played.card.rank}${['K','JOKER'].includes(played.card.rank)?` as ${played.rank}`:''}. Keep playing or discard to end your turn.`;if(played.drawn)room.message+=` Empty hand refilled with ${played.drawn} cards.`;
+      const source={type:input.source.type,...(input.source.type==='discard'?{pileIndex:input.source.pileIndex}:{})};const played=placeOnTable(game,seat,input.cardId,input.slotIndex,source);room.message=played.completed?'Queen closes the pack! All 12 cards were shuffled into the draw deck.':`${player.name} played ${played.card.rank==='JOKER'?'a Joker':played.card.rank}${['K','JOKER'].includes(played.card.rank)?` as ${played.rank}`:''}. Keep playing or discard to end your turn.`;if(game.drawPending)room.message+=` Tap the draw deck for ${game.drawPending} cards.`;movement={kind:'play',actor:seat,card:played.card,source,slotIndex:input.slotIndex,rank:played.rank,completed:played.completed};
      }else if(input.action==='discard'){
-      discardCard(game,seat,input.cardId,input.slotIndex);room.message=`${player.name} discarded. ${game.players[game.turn].name}’s turn${game.lastDraw?` · drew ${game.lastDraw} to refill`:''}.`;
-     }else if(input.action==='pass'){passEmptyHand(game,seat);room.message=`No hand or draw cards available. ${game.players[game.turn].name}’s turn.`;}
+      const card=discardCard(game,seat,input.cardId,input.slotIndex);movement={kind:'discard',actor:seat,card,source:{type:'hand'},slotIndex:input.slotIndex};room.message=`${player.name} discarded. ${game.players[game.turn].name}’s turn${game.drawPending?` · tap the draw deck for ${game.drawPending} cards`:''}.`;
+     }else if(input.action==='draw'){const card=drawCard(game,seat);movement={kind:'draw',actor:seat,card,count:1};room.message=`${player.name} drew a card.${game.drawPending?` ${game.drawPending} more to draw.`:' Hand ready.'}`;}else if(input.action==='pass'){passEmptyHand(game,seat);room.message=`No hand or draw cards available. ${game.players[game.turn].name}’s turn.`;}
      else throw new ApiError(400,'Choose a valid game action.');
+     if(movement)game.events=[...(game.events||[]),{...movement,id:randomUUID(),at:new Date().toISOString()}].slice(-64);
     }catch(error){if(error instanceof ApiError)throw error;throw new ApiError(400,(error as Error).message);}
    }
    await db.query('INSERT INTO cards_actions(room_id,user_id,action_id) VALUES($1,$2,$3)',[room.id,uid,input.actionId]);changed=true;

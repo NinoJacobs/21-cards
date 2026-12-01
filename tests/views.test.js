@@ -22,3 +22,17 @@ test('knowing a covered discard ID does not make it playable',async()=>{
  assert.throws(()=>placeOnTable(game,0,buried.id,0,{type:'discard',pileIndex:1}),/top card/);
  assert.equal(JSON.stringify(game),before);
 });
+
+test('draw movement identities are visible only to their owner, public plays stay public',()=>{
+ const game=deal(['A','B','C','D']),drawn=game.players[0].hand[0],played=game.players[0].hand[1];
+ game.events=[{id:'draw-event',kind:'draw',actor:0,card:drawn,count:1,at:'2026-12-01T00:00:00Z'},{id:'play-event',kind:'play',actor:0,card:played,source:{type:'hand'},slotIndex:2}];
+ const room={game,code:'ABC234',status:'playing',revision:8,round:1,expires_at:new Date(),rematch:[false,false,false,false]};
+ for(let seat=0;seat<4;seat++){const view=viewFor(room,seat);assert.equal(view.events[0].card?.id,seat===0?drawn.id:undefined);assert.equal(view.events[0].count,1);assert.equal(view.events[1].card.id,played.id);if(seat!==0)assert(!JSON.stringify(view.events[0]).includes(drawn.id));}
+});
+
+test('older discard animations do not expose a covered opponent card on refresh',()=>{
+ const game=deal(['A','B']),cards=game.players[0].hand.splice(0,2);game.players[0].discards[1]=cards;
+ game.events=cards.map((card,index)=>({id:`discard-${index}`,kind:'discard',actor:0,slotIndex:1,source:{type:'hand'},card}));
+ const room={game,code:'ABC234',status:'playing',revision:5,round:1,expires_at:new Date(),rematch:[false,false]};
+ const own=viewFor(room,0),other=viewFor(room,1);assert.equal(own.events[0].card.id,cards[0].id);assert.equal(other.events[0].card,undefined);assert.equal(other.events[1].card.id,cards[1].id);assert(!JSON.stringify(other).includes(cards[0].id));
+});
