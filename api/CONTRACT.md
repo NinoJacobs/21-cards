@@ -31,3 +31,7 @@ The movement journal retains public middle plays for delivery of batched moves. 
 The host view alone includes `joinRequests` (pending request ID, display name and creation time). Other members receive an empty list. Requests are bounded to 40 per room. Existing occupied seats are preserved. Admission polls use the same authenticated guest session, and refresh recovers a pending request.
 
 Kings and Jokers may replace only 2 through Jack. A natural Ace must start every middle pile and a natural Queen must close it; wilds are rejected at both ends for hand, side-deck and discard-pile sources.
+
+### Room presence
+
+`POST /rooms/:code/presence` is available only to seated players with their existing guest session. The body contains a tab UUID (`clientId`), a strictly increasing positive integer (`sequence`), and `status` of `online` or `left`. Online leases expire after 30 seconds without another heartbeat. The response contains only `presence` (an array in seat order), with values `online`, `left`, `offline`, or `open`. A live tab keeps its player online. Older sequence values cannot override a later Leave. Presence never changes hands, room ownership, or the game revision. An ended room returns HTTP 410 and cannot be rejoined.
