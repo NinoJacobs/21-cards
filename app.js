@@ -6,6 +6,8 @@ const symbols = { spades: '♠', hearts: '♥', clubs: '♣', diamonds: '♦', j
 const $ = selector => document.querySelector(selector);
 const escape = text => String(text).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
 let names = [], connection = 'Connecting', pending = false;
+let presence=[],presenceRoom,heartbeatTimer;
+const presenceLabels={online:'Online',left:'Left',offline:'Offline',open:'Open seat'};
 let active = 0, table, sorted = false, feedback = '';
 const selected = new Map();
 let inspectedPile = 0, skipMotionOnce = false;
@@ -68,7 +70,7 @@ function renderShared() {
     const onTurn = index === active && canAct();
     const discardTarget = onTurn && choice?.source.type === 'hand';
     const top = player.pile.at(-1);
-    return `<article class="public-player position-${positions[index]} ${index === active ? 'current-view' : ''} ${index === table.turn ? 'taking-turn' : ''}" data-player="${index}" aria-label="${escape(player.name)}’s public piles"><div class="public-player-heading"><h3><span>${String(index + 1).padStart(2, '0')}</span>${escape(player.name)}</h3><small>${index === table.turn ? 'CURRENT TURN' : `${player.handCount} IN HAND`}</small></div><div class="public-piles"><div class="public-stock"><span class="public-pile-label">SIDE DECK</span><button class="public-stock-card source-card ${isSelected(top, {type:'side'}) && onTurn ? 'source-selected' : ''}" data-side="${index}" ${onTurn && top ? '' : 'disabled'} aria-pressed="${onTurn && isSelected(top, {type:'side'})}" aria-label="${escape(player.name)}’s side deck: ${player.pileCount} cards${top ? `, top ${cardLabel(top)}, ${Math.max(0,player.pileCount - 1)} face down${onTurn ? '. Select top card to play' : ''}` : ', empty'}">${top ? `${face(top, 'compact')}<span class="public-count">${player.pileCount}</span>` : '<span class="empty-slot">EMPTY</span>'}</button></div>${player.discards.map((pile, pileIndex) => {
+    return `<article class="public-player position-${positions[index]} ${index === active ? 'current-view' : ''} ${index === table.turn ? 'taking-turn' : ''}" data-player="${index}" aria-label="${escape(player.name)}’s public piles"><div class="public-player-heading"><h3><span>${String(index + 1).padStart(2, '0')}</span>${escape(player.name)}</h3><div class="player-heading-status"><small>${index === table.turn ? 'CURRENT TURN' : `${player.handCount} IN HAND`}</small><span class="seat-presence" data-presence-seat="${index}"></span></div></div><div class="public-piles"><div class="public-stock"><span class="public-pile-label">SIDE DECK</span><button class="public-stock-card source-card ${isSelected(top, {type:'side'}) && onTurn ? 'source-selected' : ''}" data-side="${index}" ${onTurn && top ? '' : 'disabled'} aria-pressed="${onTurn && isSelected(top, {type:'side'})}" aria-label="${escape(player.name)}’s side deck: ${player.pileCount} cards${top ? `, top ${cardLabel(top)}, ${Math.max(0,player.pileCount - 1)} face down${onTurn ? '. Select top card to play' : ''}` : ', empty'}">${top ? `${face(top, 'compact')}<span class="public-count">${player.pileCount}</span>` : '<span class="empty-slot">EMPTY</span>'}</button></div>${player.discards.map((pile, pileIndex) => {
       const card = pile.at(-1), enabled = discardTarget || (onTurn && card);
       return `<div class="public-discard"><span class="public-pile-label">PILE ${pileIndex + 1}</span><button class="discard-slot ${discardTarget ? 'can-discard' : ''} ${pile.length ? 'has-cards' : ''} ${onTurn && isSelected(card, {type:'discard'}) ? 'source-selected' : ''}" data-discard-player="${index}" data-discard-pile="${pileIndex}" aria-label="${escape(player.name)}’s discard pile ${pileIndex + 1}: ${card ? `${player.discardCounts[pileIndex]} cards, top ${cardLabel(card)}` : 'empty'}${discardTarget ? '. Discard selected hand card and end turn' : onTurn && card ? '. Select top card to play' : ''}" ${enabled ? '' : 'disabled'}>${card ? `${face(card, 'compact')}<span class="public-count">${player.discardCounts[pileIndex]}</span>` : '<span class="empty-slot"><span>+</span>EMPTY</span>'}</button></div>`;
     }).join('')}</div><div class="public-hand" data-hand-anchor="${index}" aria-label="${player.handCount} cards in ${escape(player.name)}’s hand"><span>${Array.from({length:Math.min(5,player.handCount)},()=>'<i class="mini-card-back"></i>').join('')}</span><small>${player.handCount} IN HAND</small></div></article>`;
@@ -80,6 +82,7 @@ function renderShared() {
     return `<div><span class="public-pile-label">${index + 1} · NEEDS ${rank}</span><button class="table-slot ${pile.length ? 'has-cards' : ''} ${legal ? 'legal-slot' : ''}" data-table-slot="${index}" data-needs="${rank}" ${legal ? '' : 'disabled'} aria-label="Table slot ${index + 1}: ${pile.length ? `${pile.length} cards, top ${cardLabel(top)}${isWild(top) ? ` as ${rankLabel(['A','2','3','4','5','6','7','8','9','10','J'][pile.length-1])}` : ''}` : 'empty'}. Needs ${rank === 'Q' ? 'a real Queen' : rankLabel(rank)}${legal ? '. Place selected card' : ''}">${top ? `${face(top, 'compact')}${isWild(top) ? `<span class="wild-as">AS ${pile.length === 1 ? 'A' : pile.length === 11 ? 'J' : pile.length}</span>` : ''}<span class="public-count">${pile.length}</span>` : '<span class="empty-slot"><span>A</span>START WITH ACE</span>'}</button></div>`;
   }).join('')}</div></section>`;
   $('#shared-players').innerHTML = players + middle + (table.players.length === 3 ? '<div class="empty-seat position-east"><span>♧</span><p>Pull up a chair.</p><small>Fourth seat open</small></div>' : '');
+  renderPresence();
   $('#draw-deck').addEventListener('click',drawOne);
   $('#shared-players').querySelectorAll('[data-side]').forEach(button => button.addEventListener('click', () => {
     if (Number(button.dataset.side) === active && canAct()) chooseCard(table.players[active].pile.at(-1).id, { type: 'side' });
@@ -160,7 +163,8 @@ async function decideRequest(requestId,decision){
 function renderRoom(){
  renderHostRequests();
  $('#room-label').textContent=table.code;
- $('#leave-room').textContent=table.isHost?'Close & leave':'Leave';
+ $('#end-room').hidden=!table.isHost;
+ $('#end-room').disabled=pending;
  $('#leave-room').disabled=pending;
  $('#round-label').textContent=`DEAL ${table.round}`;
  $('#connection').innerHTML=`<span></span> ${escape(connection.toUpperCase())}`;
@@ -168,6 +172,40 @@ function renderRoom(){
  $('#new-deal').textContent=mine?'Deal requested…':other?'Accept new deal':'New deal';
  $('#new-deal').disabled=pending||table.status!=='playing'||mine;
  $('#room-notice').textContent=table.status==='waiting'?(table.isHost?'Approve your friends’ join requests above. Play starts when all seats are filled.':'Waiting for the creator to approve the remaining players.'):other&&!mine?'A player requested a new deal. Everyone must accept to reset together.':mine?'Waiting for all players to accept a new deal.':'';
+}
+function renderPresence(){
+ for(const el of document.querySelectorAll('[data-presence-seat]')){
+  const seat=Number(el.dataset.presenceSeat),status=presence[seat];
+  el.textContent=presenceLabels[status]||'';
+  el.dataset.status=status||'';
+ }
+ const hint=$('#turn-banner small');
+ if(hint&&table.status!=='waiting'&&active!==table.turn)hint.textContent=['left','offline'].includes(presence[table.turn])?'Waiting for this player to rejoin':'Waiting for their move';
+}
+function stopPresence(){
+ clearTimeout(heartbeatTimer);
+ const previous=presenceRoom;presenceRoom=undefined;presence=[];return previous;
+}
+async function heartbeat(){
+ const room=presenceRoom;if(!room||room.pending)return;
+ clearTimeout(heartbeatTimer);room.pending=true;
+ try{
+  const data=await request(`/rooms/${room.code}/presence`,{clientId:room.id,sequence:++room.sequence,status:'online'});
+  if(presenceRoom!==room||table?.code!==room.code)return;
+  const previous=presence;presence=data.presence;renderPresence();
+  if(previous.length)presence.forEach((status,i)=>{
+   if(i!==active&&previous[i]&&previous[i]!==status&&status!=='open')announce(table.players[i].name+(status==='online'?' is back.':status==='left'?' left the table.':' is offline.'));
+  });
+ }catch(error){if(presenceRoom===room&&table?.code===room.code&&[404,410].includes(error.status))roomClosed(error.message);}
+ finally{room.pending=false;if(presenceRoom===room)heartbeatTimer=setTimeout(heartbeat,8000);}
+}
+function beginPresence(code){
+ stopPresence();presenceRoom={code,id:crypto.randomUUID(),sequence:0,pending:false};heartbeat();
+}
+async function markLeft(room){
+ if(!room)return;
+ try{await request(`/rooms/${room.code}/presence`,{clientId:room.id,sequence:++room.sequence,status:'left'},true,{keepalive:true,timeout:5000});}
+ catch{/* A lost connection is reflected when the presence lease expires. */}
 }
 function roomClosed(message='The host closed this room.'){history.replaceState(null,'',location.pathname);showLobby(message);announce(message);}
 function applyView(view){
@@ -198,7 +236,7 @@ function codeFromLink(){return location.hash.slice(1).split('/')[0].toUpperCase(
 function stopLobby(){lobbyEpoch++;clearTimeout(roomTimer);clearTimeout(admissionTimer);admissionCode='';}
 function showLobby(message=''){
  stopLobby();$('#admission-panel').hidden=true;$('#lobby-form').hidden=false;
- stopLive();motion.baseline([]);$('#discard-dialog').close();table=undefined;selected.clear();pending=false;
+ stopPresence();stopLive();motion.baseline([]);$('#discard-dialog').close();table=undefined;selected.clear();pending=false;
  document.body.classList.remove('in-room');$('#lobby').hidden=false;$('#game-view').hidden=true;
  $('#room-code').value=codeFromLink();$('#lobby-error').textContent=message;
  $('#connection').innerHTML='<span></span> ONLINE TABLE';
@@ -208,7 +246,7 @@ function enterRoom(view){
  stopLobby();
  table=undefined;motion.baseline([]);skipMotionOnce=false;connection='Syncing';selected.clear();
  $('#lobby').hidden=true;$('#game-view').hidden=false;document.body.classList.add('in-room');
- history.replaceState(null,'',`#${view.code}`);applyView(view);connectRoom();
+ history.replaceState(null,'',`#${view.code}`);applyView(view);if(table){beginPresence(view.code);connectRoom();}
 }
 function connectRoom(){
  if(!table)return;const code=table.code;
@@ -239,6 +277,7 @@ async function loadRooms(){
    return `<article class="room-summary"><div><h3>${escape(r.hostName)}’s table</h3><p><b>${escape(r.code)}</b> · ${r.joinedCount}/${r.playerCount} players · ${r.status==='playing'?'Playing':'Waiting'}</p></div><div class="room-summary-actions"><button data-room="${escape(r.code)}" data-member="${r.isMember}" data-request="${r.requestStatus}" ${blocked?'disabled':''}>${label}</button>${r.isHost?`<button class="close-owned-room" data-close-room="${escape(r.code)}">Close room</button>`:''}</div></article>`;
   }).join('');
   $('#room-list').querySelectorAll('[data-close-room]').forEach(button=>button.addEventListener('click',async()=>{
+   if(!confirm('End this game for everyone? This room cannot be reopened.'))return;
    button.disabled=true;button.textContent='Closing…';
    try{await request(`/rooms/${button.dataset.closeRoom}/close`,{});if(epoch===lobbyEpoch){$('#lobby-error').textContent='Room closed. You can create a new table.';await loadRooms();}}
    catch(error){if(epoch===lobbyEpoch){$('#lobby-error').textContent=error.message;button.disabled=false;button.textContent='Close room';}}
@@ -281,26 +320,30 @@ $('#new-deal').addEventListener('click',()=>sendAction({action:'rematch'}));
 $('#copy-invite').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(location.href);$('#copy-invite').textContent='✓ Link copied';setTimeout(()=>$('#copy-invite').textContent='Copy invite ↗',2200);}catch{feedback=`Invite link: ${location.href}`;renderAll();}});
 async function leaveRoom(){
  if(!table||pending)return;
- const code=table.code,isHost=table.isHost;pending=true;renderAll();
- try{if(isHost)await request(`/rooms/${code}/close`,{});if(table?.code===code)roomClosed(isHost?'You closed the room for everyone.':'You left the table.');}
+ const room=stopPresence();roomClosed('You left the table. Return to the room to take your seat again.');await markLeft(room);
+}
+async function endRoom(){
+ if(!table?.isHost||pending||!confirm('End this game for everyone? This room cannot be reopened.'))return;
+ const code=table.code;pending=true;renderAll();
+ try{await request(`/rooms/${code}/close`,{});if(table?.code===code)roomClosed('You ended the game for everyone.');}
  catch(error){if(table?.code===code){if([404,410].includes(error.status))roomClosed(error.message);else{feedback=error.message;announce(feedback);}}}
  finally{pending=false;if(table?.code===code)renderAll();}
 }
 $('#leave-room').addEventListener('click',leaveRoom);
+$('#end-room').addEventListener('click',endRoom);
 $('.brand').addEventListener('click',event=>{if(table){event.preventDefault();leaveRoom();}});
 for(const button of [$('#help-open'),$('#help-footer')])button.addEventListener('click',()=>$('#help-dialog').showModal());
 $('.close-dialog').addEventListener('click',()=>$('#help-dialog').close());
-window.addEventListener('online',()=>{if(table){skipMotionOnce=true;motion.cancel();connectRoom();}});
-document.addEventListener('visibilitychange',()=>{if(table){skipMotionOnce=true;motion.cancel();if(!document.hidden)connectRoom();}});
+window.addEventListener('online',()=>{if(table){skipMotionOnce=true;motion.cancel();connectRoom();heartbeat();}});
+document.addEventListener('visibilitychange',()=>{if(table){skipMotionOnce=true;motion.cancel();if(!document.hidden){connectRoom();heartbeat();}}});
 window.addEventListener('resize',()=>motion.cancel());
 window.addEventListener('hashchange',async()=>{
  const previous=table,destination=location.hash;
- if(previous?.isHost&&codeFromLink()!==previous.code){
-  try{await request(`/rooms/${previous.code}/close`,{});}
-  catch(error){if(![404,410].includes(error.status)){history.replaceState(null,'',`#${previous.code}`);feedback=error.message;renderAll();return;}}
- }
+ if(previous&&codeFromLink()===previous.code)return;
+ const room=stopPresence();if(room)void markLeft(room);
  history.replaceState(null,'',location.pathname+location.search+destination);
  showLobby();restoreRoom();
 });
-window.addEventListener('beforeunload',stopLive);
+window.addEventListener('pagehide',()=>{clearTimeout(heartbeatTimer);stopLive();});
+window.addEventListener('pageshow',event=>{if(event.persisted&&table){heartbeat();connectRoom();}});
 showLobby();restoreRoom();

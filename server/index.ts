@@ -16,7 +16,7 @@ app.use('*',async(c,next)=>{const origin=c.req.header('Origin');if(origin&&!orig
 app.use('*',cors({origin:origins,allowHeaders:['Content-Type','Authorization'],allowMethods:['GET','POST','OPTIONS'],maxAge:3600}));
 app.use('*',bodyLimit({maxSize:4096,onError:c=>c.json({error:'Request too large.'},413)}));
 app.onError((error,c)=>{if(error instanceof ApiError||error instanceof AdmissionError)return c.json({error:error.message},error.status as any);console.error('Cards API failure',error.name);return c.json({error:'The game server is temporarily unavailable. Please try again.'},503);});
-app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4],protocol:5}));
+app.get('/health',c=>c.json({ok:true,game:'21 Cards',players:[2,3,4],protocol:6}));
 async function body(c:any){try{const data=await c.req.json();if(!data||typeof data!=='object'||Array.isArray(data))throw Error();return data;}catch{throw new ApiError(400,'Send a valid JSON object.');}}
 function nameOf(value:unknown){if(typeof value!=='string'||!value.trim()||value.trim().length>24)throw new ApiError(400,'Enter a name with 1–24 characters.');return value.trim();}
 function codeOf(value:string){if(!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(value))throw new ApiError(400,'Enter the six-character room code.');return value;}
@@ -49,6 +49,14 @@ async function roomAction(c:any,action:string){
  if(action==='join'&&seat<0){changed=requestSeat(room,uid,nameOf(input.name));}
  if(action==='decide'){changed=decideSeat(room,uid,input.requestId,input.decision);}
  if(seat<0&&!['join','admission'].includes(action))throw new ApiError(403,'This room belongs to its players. Request to join first.');
+ if(action==='presence'){
+  if(typeof input.clientId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.clientId)||!Number.isSafeInteger(input.sequence)||input.sequence<1||!['online','left'].includes(input.status))throw new ApiError(400,'Invalid presence update.');
+  await db.query("INSERT INTO cards_presence(room_id,user_id,client_id,sequence,status,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '30 seconds') ON CONFLICT(room_id,user_id,client_id) DO UPDATE SET sequence=EXCLUDED.sequence,status=EXCLUDED.status,seen_at=now(),expires_at=EXCLUDED.expires_at WHERE cards_presence.sequence<EXCLUDED.sequence",[room.id,uid,input.clientId,input.sequence,input.status]);
+  const peers=await db.query("SELECT DISTINCT ON (user_id) user_id,CASE WHEN status='left' THEN 'left' WHEN expires_at>now() THEN 'online' ELSE 'offline' END AS status FROM cards_presence WHERE room_id=$1 ORDER BY user_id,(status='online' AND expires_at>now()) DESC,seen_at DESC",[room.id]);
+  const byUser=new Map(peers.rows.map((p:any)=>[p.user_id,p.status]));
+  await db.query('COMMIT');
+  return c.json({presence:room.seats.map((id:string|null)=>id?(byUser.get(id)||'offline'):'open')});
+ }
  if(action==='action'){
   if(typeof input.actionId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.actionId))throw new ApiError(400,'Provide a valid action ID.');
   const receipt=await db.query('SELECT 1 FROM cards_actions WHERE room_id=$1 AND user_id=$2 AND action_id=$3',[room.id,uid,input.actionId]);
@@ -84,6 +92,6 @@ async function roomAction(c:any,action:string){
 }
 app.get('/rooms/:code',c=>roomAction(c,'get'));
 app.get('/rooms/:code/admission',c=>roomAction(c,'admission'));
-for(const action of ['join','action','live','decide','close'])app.post(`/rooms/:code/${action}`,c=>roomAction(c,action));
+for(const action of ['join','action','live','decide','close','presence'])app.post(`/rooms/:code/${action}`,c=>roomAction(c,action));
 app.notFound(c=>c.json({error:'Route not found.'},404));
 export default app;
